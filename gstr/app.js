@@ -142,15 +142,14 @@
   const toast = document.getElementById('toast');
 
   // --- VIEW MODE STATE (Cards vs Table) ---
-  // Default to cards on mobile & tablet devices (<= 900px), or recall user preference
-  const isMobileOrTablet = window.innerWidth <= 900;
-  let monthlyViewMode = localStorage.getItem('gstr_monthly_view') || (isMobileOrTablet ? 'cards' : 'table');
-  let qrmpViewMode = localStorage.getItem('gstr_qrmp_view') || (isMobileOrTablet ? 'cards' : 'table');
-  let compViewMode = localStorage.getItem('gstr_comp_view') || (isMobileOrTablet ? 'cards' : 'table');
+  // Default view is strictly Table across all schemes (Monthly, QRMP, Composition, Master)
+  let monthlyViewMode = localStorage.getItem('gstr_monthly_view_v2') || 'table';
+  let qrmpViewMode = localStorage.getItem('gstr_qrmp_view_v2') || 'table';
+  let compViewMode = localStorage.getItem('gstr_comp_view_v2') || 'table';
 
   function setMonthlyViewMode(mode) {
     monthlyViewMode = mode;
-    try { localStorage.setItem('gstr_monthly_view', mode); } catch (_) {}
+    try { localStorage.setItem('gstr_monthly_view_v2', mode); } catch (_) {}
     if (btnMonthlyCards && btnMonthlyTable) {
       btnMonthlyCards.classList.toggle('active', mode === 'cards');
       btnMonthlyTable.classList.toggle('active', mode === 'table');
@@ -164,7 +163,7 @@
 
   function setQrmpViewMode(mode) {
     qrmpViewMode = mode;
-    try { localStorage.setItem('gstr_qrmp_view', mode); } catch (_) {}
+    try { localStorage.setItem('gstr_qrmp_view_v2', mode); } catch (_) {}
     if (btnQrmpCards && btnQrmpTable) {
       btnQrmpCards.classList.toggle('active', mode === 'cards');
       btnQrmpTable.classList.toggle('active', mode === 'table');
@@ -178,7 +177,7 @@
 
   function setCompViewMode(mode) {
     compViewMode = mode;
-    try { localStorage.setItem('gstr_comp_view', mode); } catch (_) {}
+    try { localStorage.setItem('gstr_comp_view_v2', mode); } catch (_) {}
     if (btnCompCards && btnCompTable) {
       btnCompCards.classList.toggle('active', mode === 'cards');
       btnCompTable.classList.toggle('active', mode === 'table');
@@ -199,12 +198,49 @@
     return `${year}-${month}-${day}`;
   }
 
-  // Format currency with Indian Comma separators
+  // Format currency with Indian Comma separators and exactly 2 decimal places (e.g. "128.00", "874.56", "20,000.00")
   function formatNumber(val) {
-    if (!val && val !== 0) return '0';
-    const num = Number(val.toString().replace(/[^0-9]/g, ''));
-    if (isNaN(num)) return val;
-    return num.toLocaleString('en-IN');
+    if (!val && val !== 0) return '0.00';
+    const num = parseFloat(val.toString().replace(/[^0-9.]/g, ''));
+    if (isNaN(num)) return '0.00';
+    return num.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+
+  // Format amount to exact 2-decimal string for inputs (e.g. 128 -> "128.00", 874.56 -> "874.56")
+  function formatAmount2Dec(val, returnEmptyIfBlank = true) {
+    if (val === null || val === undefined || val === '') {
+      return returnEmptyIfBlank ? '' : '0.00';
+    }
+    const clean = String(val).replace(/[^0-9.]/g, '');
+    if (!clean) return returnEmptyIfBlank ? '' : '0.00';
+    const num = parseFloat(clean);
+    if (isNaN(num)) return returnEmptyIfBlank ? '' : '0.00';
+    return num.toFixed(2);
+  }
+
+  // Format currency with Indian Comma separators and exactly 2 decimal places (e.g. 128 -> "128.00", 20000 -> "20,000.00")
+  function formatCurrency2Dec(val, fallback = '') {
+    if (val === null || val === undefined || val === '') return fallback;
+    const clean = String(val).replace(/[^0-9.]/g, '');
+    if (!clean) return fallback;
+    const num = parseFloat(clean);
+    if (isNaN(num)) return fallback;
+    return num.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+
+  // Sanitize input while typing (allow digits and at most one decimal point with up to 2 decimal places)
+  function sanitizeDecimalInput(val) {
+    if (!val) return '';
+    let clean = String(val).replace(/[^0-9.]/g, '');
+    let parts = clean.split('.');
+    if (parts.length > 2) {
+      clean = parts[0] + '.' + parts.slice(1).join('');
+      parts = clean.split('.');
+    }
+    if (parts.length >= 2) {
+      clean = parts[0] + '.' + parts[1].slice(0, 2);
+    }
+    return clean;
   }
 
   // Safe API helper that validates JSON and provides actionable server restart messages
@@ -262,6 +298,15 @@
   async function init() {
     setupEventListeners();
 
+    // Listen for data update messages from parent dashboard
+    window.addEventListener('message', async (e) => {
+      if (e && e.data && e.data.type === 'GSTR_DATA_UPDATED') {
+        if (currentScheme === 'monthly') await fetchFilings(currentMonth);
+        else if (currentScheme === 'qrmp') await fetchQrmpFilings(currentQrmpQuarter);
+        else if (currentScheme === 'composition') await fetchCompositionFilings(currentCompositionQuarter);
+      }
+    });
+
     // Initialize view modes (cards for mobile/tablet, table for desktop)
     setMonthlyViewMode(monthlyViewMode);
     setQrmpViewMode(qrmpViewMode);
@@ -300,26 +345,38 @@
       btn.classList.toggle('active', btn.getAttribute('data-scheme') === scheme);
     });
 
+    const viewMaster = document.getElementById('viewMaster');
+
     // Toggle views
-    viewMonthly.style.display = scheme === 'monthly' ? 'block' : 'none';
-    viewQrmp.style.display = scheme === 'qrmp' ? 'block' : 'none';
-    viewComposition.style.display = scheme === 'composition' ? 'block' : 'none';
+    if (viewMonthly) viewMonthly.style.display = scheme === 'monthly' ? 'block' : 'none';
+    if (viewQrmp) viewQrmp.style.display = scheme === 'qrmp' ? 'block' : 'none';
+    if (viewComposition) viewComposition.style.display = scheme === 'composition' ? 'block' : 'none';
+    if (viewMaster) viewMaster.style.display = scheme === 'master' ? 'block' : 'none';
+
+    const btnRollover = document.getElementById('btnRolloverModal');
+    const btnAddClient = document.getElementById('btnAddClientModal');
 
     // Update Header labels & Subtitles
     if (scheme === 'monthly') {
+      if (monthSelect) monthSelect.disabled = false;
       periodSelectLabel.textContent = 'Return Period:';
       if (appSubtitle) { appSubtitle.textContent = ''; appSubtitle.style.display = 'none'; }
       btnRolloverText.textContent = 'Month Rollover';
       if (btnCopyPrevDataText) btnCopyPrevDataText.textContent = 'Copy Prev Month';
       if (btnCopyPrevData) btnCopyPrevData.style.display = 'inline-flex';
+      if (btnRollover) btnRollover.style.display = 'inline-flex';
+      if (btnAddClient) btnAddClient.style.display = 'inline-flex';
       renderPeriodDropdown();
       if (allFilings.length === 0) fetchFilings(currentMonth);
     } else if (scheme === 'qrmp') {
+      if (monthSelect) monthSelect.disabled = false;
       periodSelectLabel.textContent = 'Return Quarter:';
       if (appSubtitle) { appSubtitle.textContent = ''; appSubtitle.style.display = 'none'; }
       btnRolloverText.textContent = 'Quarter Rollover';
       if (btnCopyPrevDataText) btnCopyPrevDataText.textContent = 'Copy Prev Quarter';
       if (btnCopyPrevData) btnCopyPrevData.style.display = 'inline-flex';
+      if (btnRollover) btnRollover.style.display = 'inline-flex';
+      if (btnAddClient) btnAddClient.style.display = 'inline-flex';
       if (qrmpQuartersList.length === 0) {
         fetchQrmpQuarters().then(() => {
           if (qrmpQuartersList.length > 0) {
@@ -334,11 +391,14 @@
         fetchQrmpFilings(currentQrmpQuarter);
       }
     } else if (scheme === 'composition') {
+      if (monthSelect) monthSelect.disabled = false;
       periodSelectLabel.textContent = 'Return Quarter:';
       if (appSubtitle) { appSubtitle.textContent = ''; appSubtitle.style.display = 'none'; }
       btnRolloverText.textContent = 'Quarter Rollover';
       if (btnCopyPrevDataText) btnCopyPrevDataText.textContent = 'Copy Prev Quarter';
       if (btnCopyPrevData) btnCopyPrevData.style.display = 'inline-flex';
+      if (btnRollover) btnRollover.style.display = 'inline-flex';
+      if (btnAddClient) btnAddClient.style.display = 'inline-flex';
       if (compositionQuartersList.length === 0) {
         fetchCompositionQuarters().then(() => {
           if (compositionQuartersList.length > 0) {
@@ -352,6 +412,26 @@
         renderPeriodDropdown();
         fetchCompositionFilings(currentCompositionQuarter);
       }
+    } else if (scheme === 'master') {
+      if (periodSelectLabel) periodSelectLabel.textContent = 'Directory:';
+      if (monthSelect) {
+        monthSelect.innerHTML = '<option value="all">All Schemes &amp; Periods (148 Companies)</option>';
+        monthSelect.disabled = true;
+      }
+      if (appSubtitle) { appSubtitle.textContent = ''; appSubtitle.style.display = 'none'; }
+      if (btnRollover) btnRollover.style.display = 'none';
+      if (btnCopyPrevData) btnCopyPrevData.style.display = 'none';
+      if (btnAddClient) btnAddClient.style.display = 'inline-flex';
+      loadMasterDataAndRender();
+    }
+
+    // Toggle period status banner (hide on Master view to eliminate header clutter & monthly rollover banner)
+    const periodStatusBanner = document.getElementById('periodStatusBanner');
+    if (periodStatusBanner) {
+      periodStatusBanner.style.display = scheme === 'master' ? 'none' : 'flex';
+    }
+    if (scheme === 'master') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
     }
   }
 
@@ -700,8 +780,8 @@
     if (kpiRentCount) kpiRentCount.textContent = rent;
     if (kpiTotalRentAmount) {
       kpiTotalRentAmount.textContent = totalRentAmount > 0 
-        ? `Total Rent: ₹${totalRentAmount.toLocaleString('en-IN')}`
-        : 'Total Rent: ₹0';
+        ? `Total Rent: ₹${totalRentAmount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+        : 'Total Rent: ₹0.00';
     }
     if (kpiItcCount) kpiItcCount.textContent = itc;
     if (kpiOwnCount) kpiOwnCount.textContent = own;
@@ -837,12 +917,11 @@
               <input type="text" 
                      class="taxable-amount-input" 
                      data-id="${item.id}" 
-                     value="${escapeHtml(item.taxableAmount || '')}" 
-                     placeholder="0" 
-                     inputmode="numeric" 
-                     pattern="[0-9]*" 
+                     value="${item.taxableAmount ? formatAmount2Dec(item.taxableAmount) : ''}" 
+                     placeholder="0.00" 
+                     inputmode="decimal" 
                      autocomplete="off"
-                     title="Enter Taxable Amount">
+                     title="Enter Taxable Amount (e.g. 128.00, 874.56)">
             </div>
           </div>
           <div class="m-input-group">
@@ -947,12 +1026,11 @@
             <input type="text" 
                    class="taxable-amount-input" 
                    data-id="${item.id}" 
-                   value="${escapeHtml(item.taxableAmount || '')}" 
-                   placeholder="0" 
-                   inputmode="numeric" 
-                   pattern="[0-9]*" 
+                   value="${item.taxableAmount ? formatAmount2Dec(item.taxableAmount) : ''}" 
+                   placeholder="0.00" 
+                   inputmode="decimal" 
                    autocomplete="off"
-                   title="Enter Taxable Amount (Numbers only)">
+                   title="Enter Taxable Amount (e.g. 128.00, 874.56)">
           </div>
         </td>
         <td>
@@ -1076,7 +1154,7 @@
     progQrmpG3b.style.width = total > 0 ? `${Math.round((g3b / total) * 100)}%` : '0%';
 
     kpiQrmpTaxCount.textContent = taxCount;
-    kpiQrmpTotalTax.textContent = totalTax > 0 ? `Total: ₹${totalTax.toLocaleString('en-IN')}` : 'Total: ₹0';
+    kpiQrmpTotalTax.textContent = totalTax > 0 ? `Total: ₹${totalTax.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : 'Total: ₹0.00';
 
     if (currentQrmpQuarterInfo) {
       kpiQrmpM1Title.textContent = `M1 GSTR-1 (${currentQrmpQuarterInfo.m1.split(' ')[0]})`;
@@ -1221,13 +1299,13 @@
             <div class="tax-input-cell">
               <span class="tax-currency-symbol">₹</span>
               <input type="text" 
-                     class="qrmp-taxable-amount-input" 
+                     class="taxable-amount-input qrmp-taxable-amount-input" 
                      data-id="${item.id}" 
-                     value="${escapeHtml(item.taxableAmount || '')}" 
-                     placeholder="0" 
-                     inputmode="numeric" 
-                     pattern="[0-9]*" 
-                     autocomplete="off">
+                     value="${item.taxableAmount ? formatAmount2Dec(item.taxableAmount) : ''}" 
+                     placeholder="0.00" 
+                     inputmode="decimal" 
+                     autocomplete="off"
+                     title="Enter Taxable Amount (e.g. 128.00, 874.56)">
             </div>
           </div>
           <div class="m-input-group">
@@ -1356,19 +1434,18 @@
           </div>
         </td>
 
-        <!-- Taxable Amount (Numbers only) -->
+        <!-- Taxable Amount -->
         <td>
           <div class="tax-input-cell">
             <span class="tax-currency-symbol">₹</span>
             <input type="text" 
-                   class="qrmp-taxable-amount-input" 
+                   class="taxable-amount-input qrmp-taxable-amount-input" 
                    data-id="${item.id}" 
-                   value="${escapeHtml(item.taxableAmount || '')}" 
-                   placeholder="0" 
-                   inputmode="numeric" 
-                   pattern="[0-9]*" 
+                   value="${item.taxableAmount ? formatAmount2Dec(item.taxableAmount) : ''}" 
+                   placeholder="0.00" 
+                   inputmode="decimal" 
                    autocomplete="off"
-                   title="Enter Taxable Amount (Numbers only)">
+                   title="Enter Taxable Amount (e.g. 128.00, 874.56)">
           </div>
         </td>
 
@@ -1498,10 +1575,10 @@
     progCompG4.style.width = total > 0 ? `${Math.round((g4 / total) * 100)}%` : '0%';
 
     kpiCompTurnoverCount.textContent = turnoverCount;
-    kpiCompTotalTurnover.textContent = totalTurnover > 0 ? `Turnover: ₹${totalTurnover.toLocaleString('en-IN')}` : 'Turnover: ₹0';
+    kpiCompTotalTurnover.textContent = totalTurnover > 0 ? `Turnover: ₹${totalTurnover.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : 'Turnover: ₹0.00';
 
     kpiCompTaxCount.textContent = taxCount;
-    kpiCompTotalTax.textContent = totalTax > 0 ? `Tax: ₹${totalTax.toLocaleString('en-IN')}` : 'Tax: ₹0';
+    kpiCompTotalTax.textContent = totalTax > 0 ? `Tax: ₹${totalTax.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : 'Tax: ₹0.00';
 
     if (currentCompositionQuarterInfo) {
       kpiComp08Due.textContent = `Due Date: ${currentCompositionQuarterInfo.cmp08Due || '18th of Next Month'}`;
@@ -1602,13 +1679,13 @@
             <div class="tax-input-cell">
               <span class="tax-currency-symbol">₹</span>
               <input type="text" 
-                     class="comp-turnover-input" 
+                     class="taxable-amount-input comp-turnover-input" 
                      data-id="${item.id}" 
-                     value="${escapeHtml(item.taxableTurnover || '')}" 
-                     placeholder="0" 
-                     inputmode="numeric" 
-                     pattern="[0-9]*" 
-                     autocomplete="off">
+                     value="${item.taxableTurnover ? formatAmount2Dec(item.taxableTurnover) : ''}" 
+                     placeholder="0.00" 
+                     inputmode="decimal" 
+                     autocomplete="off"
+                     title="Enter Taxable Turnover (e.g. 128.00, 874.56)">
             </div>
           </div>
           <div class="m-input-group">
@@ -1616,13 +1693,13 @@
             <div class="tax-input-cell">
               <span class="tax-currency-symbol">₹</span>
               <input type="text" 
-                     class="comp-tax-input" 
+                     class="taxable-amount-input comp-tax-input" 
                      data-id="${item.id}" 
-                     value="${escapeHtml(item.taxAmount || '')}" 
-                     placeholder="0" 
-                     inputmode="numeric" 
-                     pattern="[0-9]*" 
-                     autocomplete="off">
+                     value="${item.taxAmount ? formatAmount2Dec(item.taxAmount) : ''}" 
+                     placeholder="0.00" 
+                     inputmode="decimal" 
+                     autocomplete="off"
+                     title="Enter Tax Amount (e.g. 128.00, 874.56)">
             </div>
           </div>
           <div class="m-input-group" style="grid-column: 1 / -1;">
@@ -1667,7 +1744,7 @@
         <td>
           <div class="rent-status-cell">
             ${item.rent ? `<span class="badge rent-badge rent-${(item.rent || '').toLowerCase()}">${escapeHtml(item.rent)}</span>` : '<span class="text-muted">-</span>'}
-            ${item.rentAmount ? `<span class="rent-amount-text">₹${Number(item.rentAmount).toLocaleString('en-IN')}</span>` : ''}
+            ${item.rentAmount ? `<span class="rent-amount-text">₹${formatCurrency2Dec(item.rentAmount)}</span>` : ''}
           </div>
         </td>
         <td>
@@ -1706,35 +1783,33 @@
           </div>
         </td>
 
-        <!-- Taxable Turnover (Numbers only) -->
+        <!-- Taxable Turnover -->
         <td>
           <div class="tax-input-cell">
             <span class="tax-currency-symbol">₹</span>
             <input type="text" 
-                   class="comp-turnover-input" 
+                   class="taxable-amount-input comp-turnover-input" 
                    data-id="${item.id}" 
-                   value="${escapeHtml(item.taxableTurnover || '')}" 
-                   placeholder="0" 
-                   inputmode="numeric" 
-                   pattern="[0-9]*" 
+                   value="${item.taxableTurnover ? formatAmount2Dec(item.taxableTurnover) : ''}" 
+                   placeholder="0.00" 
+                   inputmode="decimal" 
                    autocomplete="off"
-                   title="Enter Taxable Turnover (Numbers only)">
+                   title="Enter Taxable Turnover (e.g. 128.00, 874.56)">
           </div>
         </td>
 
-        <!-- Tax Amount (Numbers only) -->
+        <!-- Tax Amount -->
         <td>
           <div class="tax-input-cell">
             <span class="tax-currency-symbol">₹</span>
             <input type="text" 
-                   class="comp-tax-input" 
+                   class="taxable-amount-input comp-tax-input" 
                    data-id="${item.id}" 
-                   value="${escapeHtml(item.taxAmount || '')}" 
-                   placeholder="0" 
-                   inputmode="numeric" 
-                   pattern="[0-9]*" 
+                   value="${item.taxAmount ? formatAmount2Dec(item.taxAmount) : ''}" 
+                   placeholder="0.00" 
+                   inputmode="decimal" 
                    autocomplete="off"
-                   title="Enter Tax Amount (Numbers only)">
+                   title="Enter Tax Amount (e.g. 128.00, 874.56)">
           </div>
         </td>
 
@@ -1925,14 +2000,14 @@
 
     const rentAmt = item.rentAmount || item.suggestedRentAmount || '';
     const amtInput = document.getElementById('editShopInputRentAmount');
-    if (amtInput) amtInput.value = rentAmt;
+    if (amtInput) amtInput.value = rentAmt ? formatAmount2Dec(rentAmt) : '';
 
     const colRent = document.getElementById('colEditRentAmount');
     if (colRent) colRent.style.display = (rentStatus === 'Rent') ? 'block' : 'none';
 
     const taxAmt = item.taxableAmount || item.taxableTurnover || '';
     const taxInput = document.getElementById('editShopInputTaxableAmount');
-    if (taxInput) taxInput.value = taxAmt;
+    if (taxInput) taxInput.value = taxAmt ? formatAmount2Dec(taxAmt) : '';
 
     const badgeContainer = document.getElementById('editShopInfoBadge');
     if (badgeContainer) {
@@ -2180,10 +2255,11 @@
 
         if (e.target.classList.contains('taxable-amount-input')) {
           const clientId = e.target.getAttribute('data-id');
-          const cleanVal = e.target.value.replace(/[^0-9]/g, '');
-          e.target.value = cleanVal;
-          await updateFiling(clientId, { taxableAmount: cleanVal });
-          showToast('Taxable amount saved');
+          const cleanVal = sanitizeDecimalInput(e.target.value);
+          const formatted = cleanVal ? parseFloat(cleanVal).toFixed(2) : '';
+          e.target.value = formatted;
+          await updateFiling(clientId, { taxableAmount: formatted });
+          showToast(`Taxable amount saved (${formatted ? '₹ ' + formatted : '₹ 0.00'})`);
         }
       });
 
@@ -2192,6 +2268,10 @@
           if (['Backspace', 'Delete', 'Tab', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
           if (e.key === 'Enter') { e.target.blur(); return; }
           if (e.ctrlKey || e.metaKey) return;
+          if (e.key === '.') {
+            if (e.target.value.includes('.')) e.preventDefault();
+            return;
+          }
           if (!/^[0-9]$/.test(e.key)) e.preventDefault();
         }
       });
@@ -2199,16 +2279,28 @@
       container.addEventListener('input', (e) => {
         if (e.target.classList.contains('taxable-amount-input')) {
           const val = e.target.value;
-          const clean = val.replace(/[^0-9]/g, '');
+          const clean = sanitizeDecimalInput(val);
           if (val !== clean) e.target.value = clean;
         }
       });
+
+      container.addEventListener('blur', async (e) => {
+        if (e.target.classList.contains('taxable-amount-input')) {
+          const clientId = e.target.getAttribute('data-id');
+          const cleanVal = sanitizeDecimalInput(e.target.value);
+          const formatted = cleanVal ? parseFloat(cleanVal).toFixed(2) : '';
+          if (e.target.value !== formatted) {
+            e.target.value = formatted;
+            await updateFiling(clientId, { taxableAmount: formatted });
+          }
+        }
+      }, true);
 
       container.addEventListener('paste', (e) => {
         if (e.target.classList.contains('taxable-amount-input')) {
           e.preventDefault();
           const text = (e.clipboardData || window.clipboardData).getData('text') || '';
-          const clean = text.replace(/[^0-9]/g, '');
+          const clean = sanitizeDecimalInput(text);
           document.execCommand('insertText', false, clean);
         }
       });
@@ -2393,19 +2485,24 @@
 
         if (e.target.classList.contains('qrmp-taxable-amount-input')) {
           const clientId = e.target.getAttribute('data-id');
-          const cleanVal = e.target.value.replace(/[^0-9]/g, '');
-          e.target.value = cleanVal;
-          await updateQrmpFiling(clientId, { taxableAmount: cleanVal });
-          showToast('Taxable amount saved');
+          const cleanVal = sanitizeDecimalInput(e.target.value);
+          const formatted = cleanVal ? parseFloat(cleanVal).toFixed(2) : '';
+          e.target.value = formatted;
+          await updateQrmpFiling(clientId, { taxableAmount: formatted });
+          showToast(`Taxable amount saved (${formatted ? '₹ ' + formatted : '₹ 0.00'})`);
         }
       });
 
-      // Number-only validation for QRMP taxable amount
+      // Number & decimal validation for QRMP taxable amount
       container.addEventListener('keydown', (e) => {
         if (e.target.classList.contains('qrmp-taxable-amount-input')) {
           if (['Backspace', 'Delete', 'Tab', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
           if (e.key === 'Enter') { e.target.blur(); return; }
           if (e.ctrlKey || e.metaKey) return;
+          if (e.key === '.') {
+            if (e.target.value.includes('.')) e.preventDefault();
+            return;
+          }
           if (!/^[0-9]$/.test(e.key)) e.preventDefault();
         }
       });
@@ -2413,16 +2510,28 @@
       container.addEventListener('input', (e) => {
         if (e.target.classList.contains('qrmp-taxable-amount-input')) {
           const val = e.target.value;
-          const clean = val.replace(/[^0-9]/g, '');
+          const clean = sanitizeDecimalInput(val);
           if (val !== clean) e.target.value = clean;
         }
       });
+
+      container.addEventListener('blur', async (e) => {
+        if (e.target.classList.contains('qrmp-taxable-amount-input')) {
+          const clientId = e.target.getAttribute('data-id');
+          const cleanVal = sanitizeDecimalInput(e.target.value);
+          const formatted = cleanVal ? parseFloat(cleanVal).toFixed(2) : '';
+          if (e.target.value !== formatted) {
+            e.target.value = formatted;
+            await updateQrmpFiling(clientId, { taxableAmount: formatted });
+          }
+        }
+      }, true);
 
       container.addEventListener('paste', (e) => {
         if (e.target.classList.contains('qrmp-taxable-amount-input')) {
           e.preventDefault();
           const text = (e.clipboardData || window.clipboardData).getData('text') || '';
-          const clean = text.replace(/[^0-9]/g, '');
+          const clean = sanitizeDecimalInput(text);
           document.execCommand('insertText', false, clean);
         }
       });
@@ -2500,34 +2609,47 @@
 
         if (e.target.classList.contains('comp-turnover-input')) {
           const clientId = e.target.getAttribute('data-id');
-          const cleanVal = e.target.value.replace(/[^0-9]/g, '');
-          e.target.value = cleanVal;
+          const cleanVal = sanitizeDecimalInput(e.target.value);
+          const formatted = cleanVal ? parseFloat(cleanVal).toFixed(2) : '';
+          e.target.value = formatted;
           const item = allCompositionFilings.find(f => f.id === clientId);
           const rateNum = item && item.taxRate ? (parseFloat(item.taxRate) || 1) : 1;
-          const computedTax = cleanVal ? Math.round((parseFloat(cleanVal) * rateNum) / 100) : '';
+          const computedTax = cleanVal ? ((parseFloat(cleanVal) * rateNum) / 100).toFixed(2) : '';
 
           await updateCompositionFiling(clientId, { 
-            taxableTurnover: cleanVal, 
-            taxAmount: computedTax ? computedTax.toString() : '' 
+            taxableTurnover: formatted, 
+            taxAmount: computedTax 
           });
-          showToast('Turnover & Tax saved');
+
+          // Sync sibling tax input in table or card
+          const parentRow = e.target.closest('tr') || e.target.closest('.mobile-shop-card') || e.target.closest('.m-shop-card');
+          if (parentRow) {
+            const taxInput = parentRow.querySelector('.comp-tax-input');
+            if (taxInput) taxInput.value = computedTax;
+          }
+          showToast(`Turnover & Tax saved (${formatted ? '₹ ' + formatted : '₹ 0.00'})`);
         }
 
         if (e.target.classList.contains('comp-tax-input')) {
           const clientId = e.target.getAttribute('data-id');
-          const cleanVal = e.target.value.replace(/[^0-9]/g, '');
-          e.target.value = cleanVal;
-          await updateCompositionFiling(clientId, { taxAmount: cleanVal });
-          showToast('Tax amount saved');
+          const cleanVal = sanitizeDecimalInput(e.target.value);
+          const formatted = cleanVal ? parseFloat(cleanVal).toFixed(2) : '';
+          e.target.value = formatted;
+          await updateCompositionFiling(clientId, { taxAmount: formatted });
+          showToast(`Tax amount saved (${formatted ? '₹ ' + formatted : '₹ 0.00'})`);
         }
       });
 
-      // Number-only validation for Composition inputs
+      // Number & decimal validation for Composition inputs
       container.addEventListener('keydown', (e) => {
         if (e.target.classList.contains('comp-turnover-input') || e.target.classList.contains('comp-tax-input')) {
           if (['Backspace', 'Delete', 'Tab', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
           if (e.key === 'Enter') { e.target.blur(); return; }
           if (e.ctrlKey || e.metaKey) return;
+          if (e.key === '.') {
+            if (e.target.value.includes('.')) e.preventDefault();
+            return;
+          }
           if (!/^[0-9]$/.test(e.key)) e.preventDefault();
         }
       });
@@ -2535,16 +2657,49 @@
       container.addEventListener('input', (e) => {
         if (e.target.classList.contains('comp-turnover-input') || e.target.classList.contains('comp-tax-input')) {
           const val = e.target.value;
-          const clean = val.replace(/[^0-9]/g, '');
+          const clean = sanitizeDecimalInput(val);
           if (val !== clean) e.target.value = clean;
         }
       });
+
+      container.addEventListener('blur', async (e) => {
+        if (e.target.classList.contains('comp-turnover-input')) {
+          const clientId = e.target.getAttribute('data-id');
+          const cleanVal = sanitizeDecimalInput(e.target.value);
+          const formatted = cleanVal ? parseFloat(cleanVal).toFixed(2) : '';
+          if (e.target.value !== formatted) {
+            e.target.value = formatted;
+            const item = allCompositionFilings.find(f => f.id === clientId);
+            const rateNum = item && item.taxRate ? (parseFloat(item.taxRate) || 1) : 1;
+            const computedTax = cleanVal ? ((parseFloat(cleanVal) * rateNum) / 100).toFixed(2) : '';
+            await updateCompositionFiling(clientId, { 
+              taxableTurnover: formatted, 
+              taxAmount: computedTax 
+            });
+            const parentRow = e.target.closest('tr') || e.target.closest('.mobile-shop-card') || e.target.closest('.m-shop-card');
+            if (parentRow) {
+              const taxInput = parentRow.querySelector('.comp-tax-input');
+              if (taxInput) taxInput.value = computedTax;
+            }
+          }
+        }
+
+        if (e.target.classList.contains('comp-tax-input')) {
+          const clientId = e.target.getAttribute('data-id');
+          const cleanVal = sanitizeDecimalInput(e.target.value);
+          const formatted = cleanVal ? parseFloat(cleanVal).toFixed(2) : '';
+          if (e.target.value !== formatted) {
+            e.target.value = formatted;
+            await updateCompositionFiling(clientId, { taxAmount: formatted });
+          }
+        }
+      }, true);
 
       container.addEventListener('paste', (e) => {
         if (e.target.classList.contains('comp-turnover-input') || e.target.classList.contains('comp-tax-input')) {
           e.preventDefault();
           const text = (e.clipboardData || window.clipboardData).getData('text') || '';
-          const clean = text.replace(/[^0-9]/g, '');
+          const clean = sanitizeDecimalInput(text);
           document.execCommand('insertText', false, clean);
         }
       });
@@ -2602,6 +2757,8 @@
         ];
         exportClientSideCsv(`${currentCompositionQuarter.replace(/[\s\(\)\-\:]+/g, '_')}_Composition_Returns.csv`, rows);
         showToast(`Downloaded Composition CSV for ${currentCompositionQuarter}!`);
+      } else if (currentScheme === 'master') {
+        exportMasterCSV();
       }
     });
 
@@ -2837,12 +2994,33 @@
       });
     }
 
-    // Number-only inputs
+    // Number and decimal validation for Modal amount inputs
     ['addRentAmount', 'addTaxableAmount', 'editShopInputRentAmount', 'editShopInputTaxableAmount'].forEach(id => {
       const el = document.getElementById(id);
       if (el) {
+        el.addEventListener('keydown', (e) => {
+          if (['Backspace', 'Delete', 'Tab', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
+          if (e.key === 'Enter') { e.target.blur(); return; }
+          if (e.ctrlKey || e.metaKey) return;
+          if (e.key === '.') {
+            if (e.target.value.includes('.')) e.preventDefault();
+            return;
+          }
+          if (!/^[0-9]$/.test(e.key)) e.preventDefault();
+        });
         el.addEventListener('input', (e) => {
-          e.target.value = e.target.value.replace(/[^0-9]/g, '');
+          const clean = sanitizeDecimalInput(e.target.value);
+          if (e.target.value !== clean) e.target.value = clean;
+        });
+        el.addEventListener('blur', (e) => {
+          const clean = sanitizeDecimalInput(e.target.value);
+          e.target.value = clean ? parseFloat(clean).toFixed(2) : '';
+        });
+        el.addEventListener('paste', (e) => {
+          e.preventDefault();
+          const text = (e.clipboardData || window.clipboardData).getData('text') || '';
+          const clean = sanitizeDecimalInput(text);
+          document.execCommand('insertText', false, clean);
         });
       }
     });
@@ -2855,8 +3033,13 @@
       const user = document.getElementById('addUser').value.trim();
       const gst = document.getElementById('addGst').value.trim();
       const defaultRent = document.getElementById('addRent') ? document.getElementById('addRent').value : 'Rent';
-      const rentAmount = document.getElementById('addRentAmount') ? document.getElementById('addRentAmount').value.trim().replace(/[^0-9]/g, '') : '';
-      const taxableAmount = document.getElementById('addTaxableAmount') ? document.getElementById('addTaxableAmount').value.trim().replace(/[^0-9]/g, '') : '';
+      const rawRentAmt = document.getElementById('addRentAmount') ? document.getElementById('addRentAmount').value.trim() : '';
+      const cleanRent = sanitizeDecimalInput(rawRentAmt);
+      const rentAmount = cleanRent ? parseFloat(cleanRent).toFixed(2) : '';
+
+      const rawTaxAmt = document.getElementById('addTaxableAmount') ? document.getElementById('addTaxableAmount').value.trim() : '';
+      const cleanTax = sanitizeDecimalInput(rawTaxAmt);
+      const taxableAmount = cleanTax ? parseFloat(cleanTax).toFixed(2) : '';
       const remarks = document.getElementById('addRemarks') ? document.getElementById('addRemarks').value.trim() : '';
 
       try {
@@ -2902,12 +3085,17 @@
         const newUser = document.getElementById('editShopInputUser').value.trim();
         const newGst = document.getElementById('editShopInputGst').value.trim().toUpperCase();
         const newRentStatus = document.getElementById('editShopInputRentStatus').value;
-        const newRentAmt = (newRentStatus === 'Rent') 
-          ? document.getElementById('editShopInputRentAmount').value.trim().replace(/[^0-9]/g, '') 
+        const rawRentAmt = (newRentStatus === 'Rent') 
+          ? (document.getElementById('editShopInputRentAmount') ? document.getElementById('editShopInputRentAmount').value.trim() : '')
           : '';
-        const newTaxAmt = document.getElementById('editShopInputTaxableAmount')
-          ? document.getElementById('editShopInputTaxableAmount').value.trim().replace(/[^0-9]/g, '')
+        const cleanRent = sanitizeDecimalInput(rawRentAmt);
+        const newRentAmt = cleanRent ? parseFloat(cleanRent).toFixed(2) : '';
+
+        const rawTaxAmt = document.getElementById('editShopInputTaxableAmount')
+          ? document.getElementById('editShopInputTaxableAmount').value.trim()
           : '';
+        const cleanTax = sanitizeDecimalInput(rawTaxAmt);
+        const newTaxAmt = cleanTax ? parseFloat(cleanTax).toFixed(2) : '';
 
         if (!newName) {
           showToast('Please enter a valid company/shop name.');
@@ -3235,7 +3423,1767 @@
         alert('Error: ' + err.message);
       }
     });
+
+    // Master Scheme Filter Buttons (Segmented pills & fallback filter pills)
+    document.querySelectorAll('.master-scheme-pills .master-pill-btn, .master-scheme-filters .filter-pill').forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        const filter = e.currentTarget.getAttribute('data-scheme-filter');
+        setMasterSchemeFilter(filter);
+      });
+    });
+
+    // Master Search Input
+    const mSearchInput = document.getElementById('masterSearchInput');
+    if (mSearchInput) {
+      mSearchInput.addEventListener('input', (e) => {
+        masterSearchQuery = e.target.value.trim();
+        const clearBtn = document.getElementById('btnMasterClearSearch');
+        if (clearBtn) clearBtn.style.display = masterSearchQuery ? 'block' : 'none';
+        renderMasterTable();
+      });
+    }
+
+    const btnMClear = document.getElementById('btnMasterClearSearch');
+    if (btnMClear) {
+      btnMClear.addEventListener('click', () => {
+        masterSearchQuery = '';
+        if (mSearchInput) mSearchInput.value = '';
+        btnMClear.style.display = 'none';
+        renderMasterTable();
+      });
+    }
+
+    // Master Secondary Filters (Status & Premises)
+    const mStatusFilter = document.getElementById('masterStatusFilter');
+    if (mStatusFilter) {
+      mStatusFilter.addEventListener('change', (e) => {
+        masterStatusFilter = e.target.value;
+        renderMasterTable();
+      });
+    }
+
+    const mPremisesFilter = document.getElementById('masterPremisesFilter');
+    if (mPremisesFilter) {
+      mPremisesFilter.addEventListener('change', (e) => {
+        masterPremisesFilter = e.target.value;
+        renderMasterTable();
+      });
+    }
+
+    // Master Table vs Cards Toggle
+    const btnMTable = document.getElementById('btnMasterTable');
+    if (btnMTable) {
+      btnMTable.addEventListener('click', () => setMasterViewMode('table'));
+    }
+    const btnMCards = document.getElementById('btnMasterCards');
+    if (btnMCards) {
+      btnMCards.addEventListener('click', () => setMasterViewMode('cards'));
+    }
+
+    // Master Export CSV (Controls bar and Hero header button)
+    const btnMExport = document.getElementById('btnMasterExportCsv');
+    if (btnMExport) {
+      btnMExport.addEventListener('click', () => exportMasterCSV());
+    }
+    const btnMExportTop = document.getElementById('btnMasterExportCsvTop');
+    if (btnMExportTop) {
+      btnMExportTop.addEventListener('click', () => exportMasterCSV());
+    }
+
+    // Master Refresh Button
+    const btnMRefresh = document.getElementById('btnMasterRefresh');
+    if (btnMRefresh) {
+      btnMRefresh.addEventListener('click', async () => {
+        showToast('Refreshing Master Compliance Directory...');
+        await loadMasterDataAndRender(true);
+        showToast('✓ Master Compliance Directory Refreshed (148 Companies)');
+      });
+    }
+
+    // Master Reset Filters
+    const btnMReset = document.getElementById('btnResetMasterFilters');
+    if (btnMReset) {
+      btnMReset.addEventListener('click', () => resetMasterFilters());
+    }
+
+    // Master KPI Cards Click Handlers
+    const kpiTotal = document.getElementById('kpiCardMasterTotal');
+    if (kpiTotal) kpiTotal.addEventListener('click', () => setMasterSchemeFilter('all'));
+    const kpiM = document.getElementById('kpiCardMasterMonthly');
+    if (kpiM) kpiM.addEventListener('click', () => setMasterSchemeFilter('monthly'));
+    const kpiQ = document.getElementById('kpiCardMasterQrmp');
+    if (kpiQ) kpiQ.addEventListener('click', () => setMasterSchemeFilter('qrmp'));
+    const kpiC = document.getElementById('kpiCardMasterComp');
+    if (kpiC) kpiC.addEventListener('click', () => setMasterSchemeFilter('composition'));
+
+    // Master Period Filter Buttons inside Company Detail Modal
+    const btnPerFilled = document.getElementById('btnMasterPeriodFilterFilled');
+    if (btnPerFilled) {
+      btnPerFilled.addEventListener('click', () => setMasterPeriodFilter('filled_only'));
+    }
+    const btnPerAll = document.getElementById('btnMasterPeriodFilterAll');
+    if (btnPerAll) {
+      btnPerAll.addEventListener('click', () => setMasterPeriodFilter('all'));
+    }
+
+    // Master Print Company Details & Filing History (Header & Footer)
+    const btnMPrint = document.getElementById('btnMasterPrintReport');
+    if (btnMPrint) {
+      btnMPrint.addEventListener('click', () => printMasterCompanyDetails());
+    }
+    const btnMPrintFooter = document.getElementById('btnMasterPrintReportFooter');
+    if (btnMPrintFooter) {
+      btnMPrintFooter.addEventListener('click', () => printMasterCompanyDetails());
+    }
+
+    // Master Edit Filing Form Submit
+    const editForm = document.getElementById('masterEditFilingForm');
+    if (editForm) {
+      editForm.addEventListener('submit', handleSaveMasterFiling);
+    }
   }
+
+  // ==========================================================================
+  // MASTER COMPLIANCE DIRECTORY (Unified Monthly, QRMP, Composition View)
+  // ==========================================================================
+
+  let masterData = null;
+  let masterSchemeFilter = 'all'; // 'all' | 'monthly' | 'qrmp' | 'composition'
+  let masterSearchQuery = '';
+  let masterStatusFilter = 'all'; // 'all' | 'has_filed' | 'pending_only'
+  let masterPremisesFilter = 'all'; // 'all' | 'rent' | 'own'
+  let masterViewMode = localStorage.getItem('gstr_master_view') || (window.innerWidth <= 640 ? 'cards' : 'table');
+  let activeMasterCompanyId = null;
+  let activeMasterCompanyScheme = null;
+  let activeMasterPeriodFilter = 'filled_only'; // 'filled_only' | 'all'
+
+  async function loadMasterData(force = false) {
+    if (!force && masterData && masterData.clients && masterData.clients.length > 0) {
+      return masterData;
+    }
+    try {
+      const res = await apiFetch('/api/master-data');
+      if (res && res.success) {
+        masterData = res;
+      }
+    } catch (err) {
+      console.warn('API /api/master-data fetch failed, trying local fallback:', err);
+    }
+    if (!masterData && window.__LOCAL_FALLBACK_DB) {
+      masterData = JSON.parse(JSON.stringify(window.__LOCAL_FALLBACK_DB));
+    }
+    return masterData;
+  }
+
+  function getUnifiedMasterCompanies() {
+    if (!masterData) return [];
+
+    const monthlyFilings = masterData.filings || {};
+    const qrmpFilings = masterData.qrmpFilings || {};
+    const compFilings = masterData.compositionFilings || {};
+
+    const months = masterData.months || [];
+    const qrmpQuarters = masterData.qrmpQuarters || [];
+    const compQuarters = masterData.compositionQuarters || [];
+
+    const list = [];
+
+    // 1. Monthly (63)
+    (masterData.clients || []).forEach((c, idx) => {
+      let filedCount = 0;
+      let totalTax = 0;
+      let latestFiledPeriod = '';
+      let latestFiledDate = '';
+
+      months.forEach(m => {
+        const f = monthlyFilings[m.name] ? monthlyFilings[m.name][c.id] : null;
+        if (f && (f.gstr1 === 'Filed' || f.gstr3b === 'Filed')) {
+          filedCount++;
+          if (!latestFiledPeriod) latestFiledPeriod = m.name;
+          if (f.gstr3bDate && !latestFiledDate) latestFiledDate = f.gstr3bDate;
+          else if (f.gstr1Date && !latestFiledDate) latestFiledDate = f.gstr1Date;
+          if (f.taxableAmount) {
+            const num = parseFloat(String(f.taxableAmount).replace(/[^0-9.]/g, ''));
+            if (!isNaN(num)) totalTax += num;
+          }
+        }
+      });
+
+      list.push({
+        id: c.id,
+        sno: idx + 1,
+        name: c.name,
+        user: c.user || '',
+        gst: c.gst || '',
+        rent: c.defaultRent || c.rent || 'Rent',
+        rentAmount: c.rentAmount || '',
+        scheme: 'monthly',
+        schemeLabel: 'Monthly (3B)',
+        filedCount,
+        totalPeriods: months.length,
+        totalTax,
+        latestFiledPeriod,
+        latestFiledDate
+      });
+    });
+
+    // 2. QRMP (62)
+    (masterData.qrmpClients || []).forEach((c, idx) => {
+      let filedCount = 0;
+      let totalTax = 0;
+      let latestFiledPeriod = '';
+      let latestFiledDate = '';
+
+      qrmpQuarters.forEach(q => {
+        const f = qrmpFilings[q.name] ? qrmpFilings[q.name][c.id] : null;
+        if (f && (f.gstr3b === 'Filed' || f.m1Iff === 'Filed' || f.m2Iff === 'Filed' || f.m3Gstr1 === 'Filed')) {
+          filedCount++;
+          if (!latestFiledPeriod) latestFiledPeriod = q.name;
+          if (f.gstr3bDate && !latestFiledDate) latestFiledDate = f.gstr3bDate;
+          if (f.taxableAmount) {
+            const num = parseFloat(String(f.taxableAmount).replace(/[^0-9.]/g, ''));
+            if (!isNaN(num)) totalTax += num;
+          }
+        }
+      });
+
+      list.push({
+        id: c.id,
+        sno: idx + 1,
+        name: c.name,
+        user: c.user || '',
+        gst: c.gst || '',
+        rent: c.defaultRent || c.rent || 'Rent',
+        rentAmount: c.rentAmount || '',
+        scheme: 'qrmp',
+        schemeLabel: 'QRMP (Quarterly)',
+        filedCount,
+        totalPeriods: qrmpQuarters.length,
+        totalTax,
+        latestFiledPeriod,
+        latestFiledDate
+      });
+    });
+
+    // 3. Composition (23)
+    (masterData.compositionClients || []).forEach((c, idx) => {
+      let filedCount = 0;
+      let totalTax = 0;
+      let totalTurnover = 0;
+      let latestFiledPeriod = '';
+      let latestFiledDate = '';
+
+      compQuarters.forEach(q => {
+        const f = compFilings[q.name] ? compFilings[q.name][c.id] : null;
+        if (f && (f.cmp08 === 'Filed' || f.gstr4 === 'Filed')) {
+          filedCount++;
+          if (!latestFiledPeriod) latestFiledPeriod = q.name;
+          if (f.cmp08Date && !latestFiledDate) latestFiledDate = f.cmp08Date;
+          if (f.taxAmount) {
+            const num = parseFloat(String(f.taxAmount).replace(/[^0-9.]/g, ''));
+            if (!isNaN(num)) totalTax += num;
+          }
+          if (f.taxableTurnover) {
+            const num = parseFloat(String(f.taxableTurnover).replace(/[^0-9.]/g, ''));
+            if (!isNaN(num)) totalTurnover += num;
+          }
+        }
+      });
+
+      list.push({
+        id: c.id,
+        sno: idx + 1,
+        name: c.name,
+        user: c.user || '',
+        gst: c.gst || '',
+        rent: c.defaultRent || c.rent || 'Rent',
+        rentAmount: c.rentAmount || '',
+        scheme: 'composition',
+        schemeLabel: 'Composition (CMP-08)',
+        taxRate: c.taxRate || '1%',
+        filedCount,
+        totalPeriods: compQuarters.length,
+        totalTax,
+        totalTurnover,
+        latestFiledPeriod,
+        latestFiledDate
+      });
+    });
+
+    return list;
+  }
+
+  function updateMasterKpis(companies) {
+    const total = companies.length;
+    let monthly = 0;
+    let qrmp = 0;
+    let comp = 0;
+    let totalFiledReturns = 0;
+
+    companies.forEach(c => {
+      if (c.scheme === 'monthly') monthly++;
+      else if (c.scheme === 'qrmp') qrmp++;
+      else if (c.scheme === 'composition') comp++;
+      totalFiledReturns += (c.filedCount || 0);
+    });
+
+    const elTotal = document.getElementById('kpiMasterTotal');
+    const elMonthly = document.getElementById('kpiMasterMonthly');
+    const elQrmp = document.getElementById('kpiMasterQrmp');
+    const elComp = document.getElementById('kpiMasterComp');
+    const elFiled = document.getElementById('kpiMasterFiled');
+
+    if (elTotal) elTotal.textContent = total;
+    if (elMonthly) elMonthly.textContent = monthly;
+    if (elQrmp) elQrmp.textContent = qrmp;
+    if (elComp) elComp.textContent = comp;
+    if (elFiled) elFiled.textContent = totalFiledReturns;
+
+    const bAll = document.getElementById('badgeMasterAll');
+    const bMonthly = document.getElementById('badgeMasterMonthly');
+    const bQrmp = document.getElementById('badgeMasterQrmp');
+    const bComp = document.getElementById('badgeMasterComp');
+
+    if (bAll) bAll.textContent = total;
+    if (bMonthly) bMonthly.textContent = monthly;
+    if (bQrmp) bQrmp.textContent = qrmp;
+    if (bComp) bComp.textContent = comp;
+  }
+
+  function filterMasterCompanies(companies) {
+    return companies.filter(c => {
+      // Scheme filter
+      if (masterSchemeFilter !== 'all' && c.scheme !== masterSchemeFilter) {
+        return false;
+      }
+
+      // Search query
+      if (masterSearchQuery) {
+        const q = masterSearchQuery.toLowerCase();
+        const matchName = (c.name || '').toLowerCase().includes(q);
+        const matchUser = (c.user || '').toLowerCase().includes(q);
+        const matchGst = (c.gst || '').toLowerCase().includes(q);
+        const matchRent = (c.rent || '').toLowerCase().includes(q);
+        const matchAmt = String(c.rentAmount || '').toLowerCase().includes(q);
+        if (!matchName && !matchUser && !matchGst && !matchRent && !matchAmt) {
+          return false;
+        }
+      }
+
+      // Status filter
+      if (masterStatusFilter === 'has_filed' && c.filedCount === 0) {
+        return false;
+      }
+      if (masterStatusFilter === 'pending_only' && c.filedCount > 0) {
+        return false;
+      }
+
+      // Premises filter
+      if (masterPremisesFilter === 'rent' && c.rent !== 'Rent') {
+        return false;
+      }
+      if (masterPremisesFilter === 'own' && c.rent === 'Rent') {
+        return false;
+      }
+
+      return true;
+    });
+  }
+
+  function renderMasterTable() {
+    const allCompanies = getUnifiedMasterCompanies();
+    updateMasterKpis(allCompanies);
+
+    const filtered = filterMasterCompanies(allCompanies);
+    const tbody = document.getElementById('masterTableBody');
+    const tableWrapper = document.getElementById('masterTableWrapper');
+    const cardsContainer = document.getElementById('masterCardsContainer');
+    const noResults = document.getElementById('masterNoResults');
+
+    const showingCountEl = document.getElementById('masterShowingCount');
+    const totalCountEl = document.getElementById('masterTotalCount');
+    const summaryTextEl = document.getElementById('masterFilterSummaryText');
+
+    if (showingCountEl) showingCountEl.textContent = filtered.length;
+    if (totalCountEl) totalCountEl.textContent = allCompanies.length;
+    if (summaryTextEl) {
+      if (masterSchemeFilter !== 'all' || masterStatusFilter !== 'all' || masterPremisesFilter !== 'all' || masterSearchQuery) {
+        summaryTextEl.textContent = `(Filtered from ${allCompanies.length} total)`;
+      } else {
+        summaryTextEl.textContent = '';
+      }
+    }
+
+    if (filtered.length === 0) {
+      if (tbody) tbody.innerHTML = '';
+      if (cardsContainer) cardsContainer.innerHTML = '';
+      if (tableWrapper) tableWrapper.style.display = 'none';
+      if (cardsContainer) cardsContainer.style.display = 'none';
+      if (noResults) noResults.style.display = 'block';
+      return;
+    }
+    if (noResults) noResults.style.display = 'none';
+
+    // Apply view mode visibility
+    if (masterViewMode === 'table') {
+      if (tableWrapper) tableWrapper.style.display = 'block';
+      if (cardsContainer) cardsContainer.style.display = 'none';
+    } else {
+      if (tableWrapper) tableWrapper.style.display = 'none';
+      if (cardsContainer) cardsContainer.style.display = 'grid';
+    }
+
+    // 1. Render Table Rows (High-density SaaS layout with 9 columns)
+    if (tbody) {
+      tbody.innerHTML = filtered.map((c, index) => {
+        const schemeBadgeClass = c.scheme === 'monthly' ? 'badge-scheme-monthly' : (c.scheme === 'qrmp' ? 'badge-scheme-qrmp' : 'badge-scheme-comp');
+        const schemePillLabel = c.scheme === 'monthly' ? 'Monthly' : (c.scheme === 'qrmp' ? 'QRMP' : 'Composition');
+        const rentDisplay = c.rent === 'Rent'
+          ? `<span class="badge-rent">Rent: ₹${(c.rentAmount ? formatCurrency2Dec(c.rentAmount) : '0.00')}</span>`
+          : `<span class="badge-own">${escapeHtml(c.rent || 'Own')}</span>`;
+
+        const compliancePill = c.filedCount > 0
+          ? `<span class="status-pill-filed" title="Latest filed: ${escapeHtml(c.latestFiledPeriod)}">✓ ${c.filedCount} ${c.scheme === 'monthly' ? 'Months' : 'Quarters'} Filed</span>`
+          : `<span class="status-pill-pending">⏳ All Pending</span>`;
+
+        const taxFormatted = (c.totalTax && c.totalTax > 0)
+          ? `<span style="font-weight: 700; color: #4f46e5; font-size: 0.82rem;">₹ ${formatCurrency2Dec(c.totalTax)}</span>`
+          : `<span style="color: #94a3b8; font-size: 0.8rem;">--</span>`;
+
+        return `
+          <tr class="master-row" onclick="openMasterCompanyDetail('${escapeHtml(c.id)}', '${escapeHtml(c.scheme)}')">
+            <td style="text-align: center; color: #64748b; font-weight: 600; font-family: monospace;">${index + 1}</td>
+            <td><span class="badge-scheme ${schemeBadgeClass}">${schemePillLabel}</span></td>
+            <td>
+              <div style="font-weight: 600; color: #0f172a; cursor: pointer; line-height: 1.3;" title="Click to view filing history">
+                ${escapeHtml(c.name)}
+              </div>
+            </td>
+            <td>
+              <div style="display: flex; align-items: center; gap: 5px; font-family: monospace; font-size: 0.8rem;">
+                <span style="font-weight: 500; color: #334155;">${escapeHtml(c.user || '--')}</span>
+                ${c.user ? `<button type="button" class="btn-copy-chip" onclick="event.stopPropagation(); copyMasterText('${escapeHtml(c.user)}', 'User copied')" title="Copy username">Copy</button>` : ''}
+              </div>
+            </td>
+            <td>
+              <div style="display: flex; align-items: center; gap: 5px; font-family: monospace; font-size: 0.8rem;">
+                <span style="font-weight: 600; color: #059669;">${escapeHtml(c.gst || '--')}</span>
+                ${c.gst ? `<button type="button" class="btn-copy-chip" onclick="event.stopPropagation(); copyMasterText('${escapeHtml(c.gst)}', 'GSTIN copied')" title="Copy GSTIN">Copy</button>` : ''}
+                ${c.gst ? `<a href="https://services.gst.gov.in/services/login" target="_blank" onclick="event.stopPropagation();" title="Open GST Portal" class="portal-link-btn">↗ Portal</a>` : ''}
+              </div>
+            </td>
+            <td>${rentDisplay}</td>
+            <td>${compliancePill}</td>
+            <td style="text-align: right;">${taxFormatted}</td>
+            <td style="text-align: center;">
+              <button type="button" class="btn btn-xs btn-outline-primary" onclick="event.stopPropagation(); openMasterCompanyDetail('${escapeHtml(c.id)}', '${escapeHtml(c.scheme)}')">
+                View History &rarr;
+              </button>
+            </td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    // 2. Render Cards View (Spacious 3-column max grid)
+    if (cardsContainer) {
+      cardsContainer.innerHTML = filtered.map((c, index) => {
+        const schemeBadgeClass = c.scheme === 'monthly' ? 'badge-scheme-monthly' : (c.scheme === 'qrmp' ? 'badge-scheme-qrmp' : 'badge-scheme-comp');
+        const schemePillLabel = c.scheme === 'monthly' ? 'Monthly' : (c.scheme === 'qrmp' ? 'QRMP' : 'Composition');
+        const compliancePill = c.filedCount > 0
+          ? `<span class="status-pill-filed">✓ ${c.filedCount} ${c.scheme === 'monthly' ? 'Months' : 'Quarters'} Filed</span>`
+          : `<span class="status-pill-pending">⏳ All Pending</span>`;
+
+        const rentDisplay = c.rent === 'Rent'
+          ? `<span class="badge-rent">Rent: ₹${(c.rentAmount ? formatCurrency2Dec(c.rentAmount) : '0.00')}</span>`
+          : `<span class="badge-own">${escapeHtml(c.rent || 'Own')}</span>`;
+
+        return `
+          <div class="master-company-card" onclick="openMasterCompanyDetail('${escapeHtml(c.id)}', '${escapeHtml(c.scheme)}')">
+            <div class="master-card-header">
+              <div style="display: flex; align-items: center; gap: 8px;">
+                <span class="master-card-sno">#${index + 1}</span>
+                <span class="badge-scheme ${schemeBadgeClass}">${schemePillLabel}</span>
+              </div>
+              <div>${compliancePill}</div>
+            </div>
+
+            <div class="master-card-title">${escapeHtml(c.name)}</div>
+
+            <div class="master-card-grid-meta">
+              <div class="meta-item">
+                <div class="meta-label">USER</div>
+                <div class="meta-val" style="display: flex; align-items: center; gap: 5px; font-family: monospace;">
+                  <span>${escapeHtml(c.user || '--')}</span>
+                  ${c.user ? `<button type="button" class="btn-copy-chip" onclick="event.stopPropagation(); copyMasterText('${escapeHtml(c.user)}', 'User copied')">Copy</button>` : ''}
+                </div>
+              </div>
+              <div class="meta-item">
+                <div class="meta-label">GSTIN</div>
+                <div class="meta-val" style="display: flex; align-items: center; gap: 5px; font-family: monospace;">
+                  <span style="color: #059669; font-weight: 700;">${escapeHtml(c.gst || '--')}</span>
+                  ${c.gst ? `<button type="button" class="btn-copy-chip" onclick="event.stopPropagation(); copyMasterText('${escapeHtml(c.gst)}', 'GSTIN copied')">Copy</button>` : ''}
+                </div>
+              </div>
+              <div class="meta-item">
+                <div class="meta-label">PREMISES</div>
+                <div class="meta-val">${rentDisplay}</div>
+              </div>
+              <div class="meta-item">
+                <div class="meta-label">RECORDED TAX</div>
+                <div class="meta-val" style="color: #4f46e5; font-weight: 700;">
+                  ${c.totalTax > 0 ? '₹ ' + formatCurrency2Dec(c.totalTax) : '--'}
+                </div>
+              </div>
+            </div>
+
+            <div class="master-card-footer">
+              <span style="font-size: 0.75rem; color: #64748b;">
+                ${c.latestFiledPeriod ? `Latest: <strong>${escapeHtml(c.latestFiledPeriod)}</strong>` : 'No returns filed'}
+              </span>
+              <button type="button" class="btn btn-xs btn-outline-primary" onclick="event.stopPropagation(); openMasterCompanyDetail('${escapeHtml(c.id)}', '${escapeHtml(c.scheme)}')">
+                View History &rarr;
+              </button>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+  }
+
+  function setMasterViewMode(mode) {
+    masterViewMode = mode;
+    try { localStorage.setItem('gstr_master_view', mode); } catch (_) {}
+    const btnTable = document.getElementById('btnMasterTable');
+    const btnCards = document.getElementById('btnMasterCards');
+    if (btnTable && btnCards) {
+      btnTable.classList.toggle('active', mode === 'table');
+      btnCards.classList.toggle('active', mode === 'cards');
+    }
+    const tableWrapper = document.getElementById('masterTableWrapper');
+    const cardsContainer = document.getElementById('masterCardsContainer');
+    if (tableWrapper && cardsContainer) {
+      if (mode === 'table') {
+        tableWrapper.style.display = 'block';
+        cardsContainer.style.display = 'none';
+      } else {
+        tableWrapper.style.display = 'none';
+        cardsContainer.style.display = 'grid';
+      }
+    }
+  }
+
+  function setMasterSchemeFilter(scheme) {
+    masterSchemeFilter = scheme;
+    // Update pills
+    document.querySelectorAll('.master-scheme-pills .master-pill-btn, .master-scheme-filters .filter-pill').forEach(pill => {
+      pill.classList.toggle('active', pill.getAttribute('data-scheme-filter') === scheme);
+    });
+    // Update KPI card active outlines
+    const kpiTotal = document.getElementById('kpiCardMasterTotal');
+    const kpiM = document.getElementById('kpiCardMasterMonthly');
+    const kpiQ = document.getElementById('kpiCardMasterQrmp');
+    const kpiC = document.getElementById('kpiCardMasterComp');
+    if (kpiTotal) kpiTotal.classList.toggle('active', scheme === 'all');
+    if (kpiM) kpiM.classList.toggle('active', scheme === 'monthly');
+    if (kpiQ) kpiQ.classList.toggle('active', scheme === 'qrmp');
+    if (kpiC) kpiC.classList.toggle('active', scheme === 'composition');
+
+    renderMasterTable();
+  }
+
+  function resetMasterFilters() {
+    masterSchemeFilter = 'all';
+    masterSearchQuery = '';
+    masterStatusFilter = 'all';
+    masterPremisesFilter = 'all';
+
+    const input = document.getElementById('masterSearchInput');
+    if (input) input.value = '';
+    const clearBtn = document.getElementById('btnMasterClearSearch');
+    if (clearBtn) clearBtn.style.display = 'none';
+
+    const stSelect = document.getElementById('masterStatusFilter');
+    if (stSelect) stSelect.value = 'all';
+    const prSelect = document.getElementById('masterPremisesFilter');
+    if (prSelect) prSelect.value = 'all';
+
+    document.querySelectorAll('.master-scheme-pills .master-pill-btn, .master-scheme-filters .filter-pill').forEach(pill => {
+      pill.classList.toggle('active', pill.getAttribute('data-scheme-filter') === 'all');
+    });
+
+    const kpiTotal = document.getElementById('kpiCardMasterTotal');
+    const kpiM = document.getElementById('kpiCardMasterMonthly');
+    const kpiQ = document.getElementById('kpiCardMasterQrmp');
+    const kpiC = document.getElementById('kpiCardMasterComp');
+    if (kpiTotal) kpiTotal.classList.add('active');
+    if (kpiM) kpiM.classList.remove('active');
+    if (kpiQ) kpiQ.classList.remove('active');
+    if (kpiC) kpiC.classList.remove('active');
+
+    renderMasterTable();
+    showToast('Filters reset to default');
+  }
+
+  async function loadMasterDataAndRender(force = false) {
+    await loadMasterData(force);
+    setMasterViewMode(masterViewMode);
+    renderMasterTable();
+  }
+
+  function openMasterCompanyDetail(companyId, scheme) {
+    activeMasterCompanyId = companyId;
+    activeMasterCompanyScheme = scheme;
+
+    const allCompanies = getUnifiedMasterCompanies();
+    const comp = allCompanies.find(c => c.id === companyId && c.scheme === scheme);
+    if (!comp) {
+      showToast('Company record not found');
+      return;
+    }
+
+    // Set Header
+    const nameEl = document.getElementById('modalMasterCompanyName');
+    const badgeEl = document.getElementById('modalMasterCompanySchemeBadge');
+    const userEl = document.getElementById('modalMasterUser');
+    const gstinEl = document.getElementById('modalMasterGstin');
+    const rentEl = document.getElementById('modalMasterRent');
+
+    if (nameEl) nameEl.textContent = comp.name;
+    if (badgeEl) {
+      badgeEl.textContent = comp.schemeLabel;
+      badgeEl.className = 'scheme-pill ' + (scheme === 'monthly' ? 'tab-pill' : (scheme === 'qrmp' ? 'tab-pill-qrmp' : 'tab-pill-comp'));
+    }
+    if (userEl) userEl.textContent = comp.user || '--';
+    if (gstinEl) gstinEl.textContent = comp.gst || '--';
+    if (rentEl) {
+      rentEl.textContent = comp.rent === 'Rent'
+        ? `Rent (₹${(comp.rentAmount ? formatCurrency2Dec(comp.rentAmount) : '0.00')})`
+        : comp.rent || 'Own';
+    }
+
+    // Stats chips
+    const statFilled = document.getElementById('modalStatFilled');
+    const statTax = document.getElementById('modalStatTax');
+    const statDate = document.getElementById('modalStatDate');
+
+    if (statFilled) statFilled.textContent = `${comp.filedCount} of ${comp.totalPeriods} periods`;
+    if (statTax) statTax.textContent = `₹ ${formatCurrency2Dec(comp.totalTax || 0, '0.00')}`;
+    if (statDate) statDate.textContent = comp.latestFiledDate || comp.latestFiledPeriod || 'None';
+
+    // If company has filled periods, default to filled_only. If 0 filled periods, show all periods!
+    activeMasterPeriodFilter = comp.filedCount > 0 ? 'filled_only' : 'all';
+    const btnFilled = document.getElementById('btnMasterPeriodFilterFilled');
+    const btnAll = document.getElementById('btnMasterPeriodFilterAll');
+    if (btnFilled && btnAll) {
+      btnFilled.classList.toggle('active', activeMasterPeriodFilter === 'filled_only');
+      btnFilled.classList.toggle('btn-primary', activeMasterPeriodFilter === 'filled_only');
+      btnFilled.classList.toggle('btn-outline', activeMasterPeriodFilter !== 'filled_only');
+
+      btnAll.classList.toggle('active', activeMasterPeriodFilter === 'all');
+      btnAll.classList.toggle('btn-primary', activeMasterPeriodFilter === 'all');
+      btnAll.classList.toggle('btn-outline', activeMasterPeriodFilter !== 'all');
+    }
+
+    renderMasterPeriodsList();
+
+    // Show modal
+    const modal = document.getElementById('modalMasterCompany');
+    if (modal) modal.style.display = 'flex';
+  }
+
+  function setMasterPeriodFilter(filter) {
+    activeMasterPeriodFilter = filter;
+    const btnFilled = document.getElementById('btnMasterPeriodFilterFilled');
+    const btnAll = document.getElementById('btnMasterPeriodFilterAll');
+    if (btnFilled && btnAll) {
+      btnFilled.classList.toggle('active', filter === 'filled_only');
+      btnFilled.classList.toggle('btn-primary', filter === 'filled_only');
+      btnFilled.classList.toggle('btn-outline', filter !== 'filled_only');
+
+      btnAll.classList.toggle('active', filter === 'all');
+      btnAll.classList.toggle('btn-primary', filter === 'all');
+      btnAll.classList.toggle('btn-outline', filter !== 'all');
+    }
+    renderMasterPeriodsList();
+  }
+
+  function renderMasterPeriodsList() {
+    if (!activeMasterCompanyId || !activeMasterCompanyScheme || !masterData) return;
+
+    const container = document.getElementById('masterCompanyPeriodsContainer');
+    const emptyState = document.getElementById('masterCompanyEmptyPeriods');
+    if (!container) return;
+
+    const companyId = activeMasterCompanyId;
+    const scheme = activeMasterCompanyScheme;
+
+    let periodItems = [];
+
+    if (scheme === 'monthly') {
+      const months = masterData.months || [];
+      const filings = masterData.filings || {};
+
+      months.forEach(m => {
+        const f = filings[m.name] ? filings[m.name][companyId] : null;
+        const g1 = (f && f.gstr1 === 'Filed');
+        const g3b = (f && f.gstr3b === 'Filed');
+        const isFiled = g1 || g3b;
+
+        if (activeMasterPeriodFilter === 'filled_only' && !isFiled) return;
+
+        periodItems.push({
+          period: m.name,
+          g1Status: f ? (f.gstr1 || 'Pending') : 'Pending',
+          g1Date: f ? (f.gstr1Date || '') : '',
+          g1Arn: f ? (f.gstr1Arn || '') : '',
+          g3bStatus: f ? (f.gstr3b || 'Pending') : 'Pending',
+          g3bDate: f ? (f.gstr3bDate || '') : '',
+          g3bArn: f ? (f.gstr3bArn || '') : '',
+          tax: f ? (f.taxableAmount || '') : '',
+          rent: f ? (f.rent || '') : '',
+          rentAmount: f ? (f.rentAmount || '') : '',
+          remarks: f ? (f.remarks || '') : ''
+        });
+      });
+    } else if (scheme === 'qrmp') {
+      const quarters = masterData.qrmpQuarters || [];
+      const filings = masterData.qrmpFilings || {};
+
+      quarters.forEach(q => {
+        const f = filings[q.name] ? filings[q.name][companyId] : null;
+        const isFiled = f && (f.gstr3b === 'Filed' || f.m1Iff === 'Filed' || f.m2Iff === 'Filed' || f.m3Gstr1 === 'Filed');
+
+        if (activeMasterPeriodFilter === 'filled_only' && !isFiled) return;
+
+        periodItems.push({
+          period: q.name,
+          m1Date: f ? (f.m1IffDate || '') : '',
+          m1Arn: f ? (f.m1IffArn || '') : '',
+          m2Date: f ? (f.m2IffDate || '') : '',
+          m2Arn: f ? (f.m2IffArn || '') : '',
+          m3Date: f ? (f.m3Gstr1Date || '') : '',
+          m3Arn: f ? (f.m3Gstr1Arn || '') : '',
+          g3bStatus: f ? (f.gstr3b || 'Pending') : 'Pending',
+          g3bDate: f ? (f.gstr3bDate || '') : '',
+          g3bArn: f ? (f.gstr3bArn || '') : '',
+          tax: f ? (f.taxableAmount || '') : '',
+          rent: f ? (f.rent || '') : '',
+          rentAmount: f ? (f.rentAmount || '') : '',
+          remarks: f ? (f.remarks || '') : ''
+        });
+      });
+    } else if (scheme === 'composition') {
+      const quarters = masterData.compositionQuarters || [];
+      const filings = masterData.compositionFilings || {};
+
+      quarters.forEach(q => {
+        const f = filings[q.name] ? filings[q.name][companyId] : null;
+        const isFiled = f && (f.cmp08 === 'Filed' || f.gstr4 === 'Filed');
+
+        if (activeMasterPeriodFilter === 'filled_only' && !isFiled) return;
+
+        periodItems.push({
+          period: q.name,
+          cmp08Status: f ? (f.cmp08 || 'Pending') : 'Pending',
+          cmp08Date: f ? (f.cmp08Date || '') : '',
+          cmp08Arn: f ? (f.cmp08Arn || '') : '',
+          turnover: f ? (f.taxableTurnover || '') : '',
+          tax: f ? (f.taxAmount || '') : '',
+          g4Status: f ? (f.gstr4 || 'Pending') : 'Pending',
+          g4Date: f ? (f.gstr4Date || '') : '',
+          rent: f ? (f.rent || '') : '',
+          rentAmount: f ? (f.rentAmount || '') : '',
+          remarks: f ? (f.remarks || '') : ''
+        });
+      });
+    }
+
+    if (periodItems.length === 0) {
+      container.innerHTML = '';
+      if (emptyState) emptyState.style.display = 'block';
+      return;
+    }
+    if (emptyState) emptyState.style.display = 'none';
+
+    // Build Table for scheme (Clean layout without Edit buttons, ready for printing)
+    if (scheme === 'monthly') {
+      container.innerHTML = `
+        <table class="master-period-table">
+          <thead>
+            <tr>
+              <th width="120">Return Month</th>
+              <th>GSTR-1 (Sales)</th>
+              <th>GSTR-3B (Tax Return)</th>
+              <th width="140" style="text-align: right;">Tax Amount</th>
+              <th width="170">Rent Info</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${periodItems.map(item => `
+              <tr>
+                <td><strong style="color: #0f172a; font-size: 0.88rem;">${escapeHtml(item.period)}</strong></td>
+                <td>
+                  <div>
+                    <span class="${item.g1Status === 'Filed' ? 'status-pill-filed' : 'status-pill-pending'}">${escapeHtml(item.g1Status)}</span>
+                    ${item.g1Date ? `<div style="font-size: 0.74rem; color: #059669; font-weight: 500; margin-top: 3px;">📅 ${escapeHtml(item.g1Date)}</div>` : ''}
+                    ${item.g1Arn ? `<div style="font-size: 0.7rem; color: #64748b; font-family: monospace;">ARN: ${escapeHtml(item.g1Arn)}</div>` : ''}
+                  </div>
+                </td>
+                <td>
+                  <div>
+                    <span class="${item.g3bStatus === 'Filed' ? 'status-pill-filed' : 'status-pill-pending'}">${escapeHtml(item.g3bStatus)}</span>
+                    ${item.g3bDate ? `<div style="font-size: 0.74rem; color: #059669; font-weight: 500; margin-top: 3px;">📅 ${escapeHtml(item.g3bDate)}</div>` : ''}
+                    ${item.g3bArn ? `<div style="font-size: 0.7rem; color: #64748b; font-family: monospace;">ARN: ${escapeHtml(item.g3bArn)}</div>` : ''}
+                  </div>
+                </td>
+                <td style="text-align: right;">
+                  <strong style="color: #4f46e5; font-size: 0.88rem;">${item.tax ? '₹ ' + formatCurrency2Dec(item.tax) : '--'}</strong>
+                </td>
+                <td>
+                  <span style="font-size: 0.82rem; color: #475569;">${escapeHtml(item.rent || 'Own')} ${item.rentAmount ? '(₹' + formatCurrency2Dec(item.rentAmount) + ')' : ''}</span>
+                </td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      `;
+    } else if (scheme === 'qrmp') {
+      container.innerHTML = `
+        <table class="master-period-table">
+          <thead>
+            <tr>
+              <th width="140">Return Quarter</th>
+              <th>M1 &amp; M2 (IFF)</th>
+              <th>M3 (GSTR-1)</th>
+              <th>GSTR-3B (Quarterly)</th>
+              <th width="140" style="text-align: right;">Tax Amount</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${periodItems.map(item => `
+              <tr>
+                <td><strong style="color: #0f172a; font-size: 0.88rem;">${escapeHtml(item.period)}</strong></td>
+                <td>
+                  <div style="font-size: 0.78rem;">
+                    <div>M1: ${item.m1Date ? `<span style="color: #059669; font-weight: 600;">📅 ${escapeHtml(item.m1Date)}</span>` : '<span style="color: #94a3b8;">Pending</span>'}</div>
+                    <div style="margin-top: 2px;">M2: ${item.m2Date ? `<span style="color: #059669; font-weight: 600;">📅 ${escapeHtml(item.m2Date)}</span>` : '<span style="color: #94a3b8;">Pending</span>'}</div>
+                  </div>
+                </td>
+                <td>
+                  <div style="font-size: 0.78rem;">
+                    ${item.m3Date ? `<span style="color: #059669; font-weight: 600;">📅 ${escapeHtml(item.m3Date)}</span>` : '<span style="color: #94a3b8;">Pending</span>'}
+                  </div>
+                </td>
+                <td>
+                  <div>
+                    <span class="${item.g3bStatus === 'Filed' ? 'status-pill-filed' : 'status-pill-pending'}">${escapeHtml(item.g3bStatus)}</span>
+                    ${item.g3bDate ? `<div style="font-size: 0.74rem; color: #059669; font-weight: 500; margin-top: 3px;">📅 ${escapeHtml(item.g3bDate)}</div>` : ''}
+                    ${item.g3bArn ? `<div style="font-size: 0.7rem; color: #64748b; font-family: monospace;">ARN: ${escapeHtml(item.g3bArn)}</div>` : ''}
+                  </div>
+                </td>
+                <td style="text-align: right;">
+                  <strong style="color: #4f46e5; font-size: 0.88rem;">${item.tax ? '₹ ' + formatCurrency2Dec(item.tax) : '--'}</strong>
+                </td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      `;
+    } else if (scheme === 'composition') {
+      container.innerHTML = `
+        <table class="master-period-table">
+          <thead>
+            <tr>
+              <th width="140">Return Quarter</th>
+              <th>CMP-08 (Quarterly Tax)</th>
+              <th width="140" style="text-align: right;">Turnover</th>
+              <th width="130" style="text-align: right;">Tax Amount</th>
+              <th width="160">GSTR-4 (Annual)</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${periodItems.map(item => `
+              <tr>
+                <td><strong style="color: #0f172a; font-size: 0.88rem;">${escapeHtml(item.period)}</strong></td>
+                <td>
+                  <div>
+                    <span class="${item.cmp08Status === 'Filed' ? 'status-pill-filed' : 'status-pill-pending'}">${escapeHtml(item.cmp08Status)}</span>
+                    ${item.cmp08Date ? `<div style="font-size: 0.74rem; color: #059669; font-weight: 500; margin-top: 3px;">📅 ${escapeHtml(item.cmp08Date)}</div>` : ''}
+                    ${item.cmp08Arn ? `<div style="font-size: 0.7rem; color: #64748b; font-family: monospace;">ARN: ${escapeHtml(item.cmp08Arn)}</div>` : ''}
+                  </div>
+                </td>
+                <td style="text-align: right;">
+                  <strong style="color: #0284c7; font-size: 0.88rem;">${item.turnover ? '₹ ' + formatCurrency2Dec(item.turnover) : '--'}</strong>
+                </td>
+                <td style="text-align: right;">
+                  <strong style="color: #4f46e5; font-size: 0.88rem;">${item.tax ? '₹ ' + formatCurrency2Dec(item.tax) : '--'}</strong>
+                </td>
+                <td>
+                  <div>
+                    <span class="${item.g4Status === 'Filed' ? 'status-pill-filed' : 'status-pill-pending'}">${escapeHtml(item.g4Status)}</span>
+                    ${item.g4Date ? `<div style="font-size: 0.74rem; color: #059669; font-weight: 500; margin-top: 2px;">📅 ${escapeHtml(item.g4Date)}</div>` : ''}
+                  </div>
+                </td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      `;
+    }
+  }
+
+  function printMasterCompanyDetails() {
+    if (!activeMasterCompanyId || !activeMasterCompanyScheme || !masterData) {
+      showToast('No company details selected for printing');
+      return;
+    }
+
+    const allCompanies = getUnifiedMasterCompanies();
+    const comp = allCompanies.find(c => c.id === activeMasterCompanyId && c.scheme === activeMasterCompanyScheme);
+    if (!comp) {
+      showToast('Company record not found');
+      return;
+    }
+
+    const scheme = activeMasterCompanyScheme;
+    const companyId = activeMasterCompanyId;
+    let periodItems = [];
+
+    if (scheme === 'monthly') {
+      const months = masterData.months || [];
+      const filings = masterData.filings || {};
+
+      months.forEach(m => {
+        const f = filings[m.name] ? filings[m.name][companyId] : null;
+        const g1 = (f && f.gstr1 === 'Filed');
+        const g3b = (f && f.gstr3b === 'Filed');
+        const isFiled = g1 || g3b;
+
+        if (activeMasterPeriodFilter === 'filled_only' && !isFiled) return;
+
+        periodItems.push({
+          period: m.name,
+          g1Status: f ? (f.gstr1 || 'Pending') : 'Pending',
+          g1Date: f ? (f.gstr1Date || '') : '',
+          g1Arn: f ? (f.gstr1Arn || '') : '',
+          g3bStatus: f ? (f.gstr3b || 'Pending') : 'Pending',
+          g3bDate: f ? (f.gstr3bDate || '') : '',
+          g3bArn: f ? (f.gstr3bArn || '') : '',
+          tax: f ? (f.taxableAmount || '') : '',
+          rent: f ? (f.rent || '') : '',
+          rentAmount: f ? (f.rentAmount || '') : ''
+        });
+      });
+    } else if (scheme === 'qrmp') {
+      const quarters = masterData.qrmpQuarters || [];
+      const filings = masterData.qrmpFilings || {};
+
+      quarters.forEach(q => {
+        const f = filings[q.name] ? filings[q.name][companyId] : null;
+        const isFiled = f && (f.gstr3b === 'Filed' || f.m1Iff === 'Filed' || f.m2Iff === 'Filed' || f.m3Gstr1 === 'Filed');
+
+        if (activeMasterPeriodFilter === 'filled_only' && !isFiled) return;
+
+        periodItems.push({
+          period: q.name,
+          m1Date: f ? (f.m1IffDate || '') : '',
+          m1Arn: f ? (f.m1IffArn || '') : '',
+          m2Date: f ? (f.m2IffDate || '') : '',
+          m2Arn: f ? (f.m2IffArn || '') : '',
+          m3Date: f ? (f.m3Gstr1Date || '') : '',
+          m3Arn: f ? (f.m3Gstr1Arn || '') : '',
+          g3bStatus: f ? (f.gstr3b || 'Pending') : 'Pending',
+          g3bDate: f ? (f.gstr3bDate || '') : '',
+          g3bArn: f ? (f.gstr3bArn || '') : '',
+          tax: f ? (f.taxableAmount || '') : ''
+        });
+      });
+    } else if (scheme === 'composition') {
+      const quarters = masterData.compositionQuarters || [];
+      const filings = masterData.compositionFilings || {};
+
+      quarters.forEach(q => {
+        const f = filings[q.name] ? filings[q.name][companyId] : null;
+        const isFiled = f && (f.cmp08 === 'Filed' || f.gstr4 === 'Filed');
+
+        if (activeMasterPeriodFilter === 'filled_only' && !isFiled) return;
+
+        periodItems.push({
+          period: q.name,
+          cmp08Status: f ? (f.cmp08 || 'Pending') : 'Pending',
+          cmp08Date: f ? (f.cmp08Date || '') : '',
+          cmp08Arn: f ? (f.cmp08Arn || '') : '',
+          turnover: f ? (f.taxableTurnover || '') : '',
+          tax: f ? (f.taxAmount || '') : '',
+          g4Status: f ? (f.gstr4 || 'Pending') : 'Pending',
+          g4Date: f ? (f.gstr4Date || '') : ''
+        });
+      });
+    }
+
+    const printDate = new Date().toLocaleString('en-IN', {
+      dateStyle: 'medium',
+      timeStyle: 'short'
+    });
+
+    let tableHtml = '';
+
+    if (scheme === 'monthly') {
+      tableHtml = `
+        <table class="print-table">
+          <thead>
+            <tr>
+              <th style="width: 15%;">Return Month</th>
+              <th style="width: 25%;">GSTR-1 (Sales)</th>
+              <th style="width: 25%;">GSTR-3B (Tax Return)</th>
+              <th style="width: 15%; text-align: right;">Tax Amount</th>
+              <th style="width: 20%;">Rent Details</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${periodItems.length === 0 ? '<tr><td colspan="5" style="text-align:center; padding: 18px; color: #64748b;">No return periods to display.</td></tr>' : periodItems.map(p => `
+              <tr>
+                <td><strong>${escapeHtml(p.period)}</strong></td>
+                <td>
+                  <span class="badge ${p.g1Status === 'Filed' ? 'badge-filed' : 'badge-pending'}">${escapeHtml(p.g1Status)}</span>
+                  ${p.g1Date ? `<div class="sub-info">Date: ${escapeHtml(p.g1Date)}</div>` : ''}
+                  ${p.g1Arn ? `<div class="sub-arn">ARN: ${escapeHtml(p.g1Arn)}</div>` : ''}
+                </td>
+                <td>
+                  <span class="badge ${p.g3bStatus === 'Filed' ? 'badge-filed' : 'badge-pending'}">${escapeHtml(p.g3bStatus)}</span>
+                  ${p.g3bDate ? `<div class="sub-info">Date: ${escapeHtml(p.g3bDate)}</div>` : ''}
+                  ${p.g3bArn ? `<div class="sub-arn">ARN: ${escapeHtml(p.g3bArn)}</div>` : ''}
+                </td>
+                <td style="text-align: right; font-weight: 600;">
+                  ${p.tax ? '₹ ' + formatCurrency2Dec(p.tax) : '--'}
+                </td>
+                <td>
+                  ${escapeHtml(p.rent || 'Own')} ${p.rentAmount ? '(₹' + formatCurrency2Dec(p.rentAmount) + ')' : ''}
+                </td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      `;
+    } else if (scheme === 'qrmp') {
+      tableHtml = `
+        <table class="print-table">
+          <thead>
+            <tr>
+              <th style="width: 18%;">Return Quarter</th>
+              <th style="width: 24%;">M1 &amp; M2 (IFF)</th>
+              <th style="width: 20%;">M3 (GSTR-1)</th>
+              <th style="width: 23%;">GSTR-3B (Quarterly)</th>
+              <th style="width: 15%; text-align: right;">Tax Amount</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${periodItems.length === 0 ? '<tr><td colspan="5" style="text-align:center; padding: 18px; color: #64748b;">No return periods to display.</td></tr>' : periodItems.map(p => `
+              <tr>
+                <td><strong>${escapeHtml(p.period)}</strong></td>
+                <td>
+                  <div>M1: ${p.m1Date ? p.m1Date : 'Pending'}</div>
+                  <div>M2: ${p.m2Date ? p.m2Date : 'Pending'}</div>
+                </td>
+                <td>
+                  ${p.m3Date ? `<strong>${p.m3Date}</strong>` : 'Pending'}
+                </td>
+                <td>
+                  <span class="badge ${p.g3bStatus === 'Filed' ? 'badge-filed' : 'badge-pending'}">${escapeHtml(p.g3bStatus)}</span>
+                  ${p.g3bDate ? `<div class="sub-info">Date: ${escapeHtml(p.g3bDate)}</div>` : ''}
+                  ${p.g3bArn ? `<div class="sub-arn">ARN: ${escapeHtml(p.g3bArn)}</div>` : ''}
+                </td>
+                <td style="text-align: right; font-weight: 600;">
+                  ${p.tax ? '₹ ' + formatCurrency2Dec(p.tax) : '--'}
+                </td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      `;
+    } else if (scheme === 'composition') {
+      tableHtml = `
+        <table class="print-table">
+          <thead>
+            <tr>
+              <th style="width: 18%;">Return Quarter</th>
+              <th style="width: 27%;">CMP-08 (Quarterly Tax)</th>
+              <th style="width: 18%; text-align: right;">Turnover</th>
+              <th style="width: 17%; text-align: right;">Tax Amount</th>
+              <th style="width: 20%;">GSTR-4 (Annual)</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${periodItems.length === 0 ? '<tr><td colspan="5" style="text-align:center; padding: 18px; color: #64748b;">No return periods to display.</td></tr>' : periodItems.map(p => `
+              <tr>
+                <td><strong>${escapeHtml(p.period)}</strong></td>
+                <td>
+                  <span class="badge ${p.cmp08Status === 'Filed' ? 'badge-filed' : 'badge-pending'}">${escapeHtml(p.cmp08Status)}</span>
+                  ${p.cmp08Date ? `<div class="sub-info">Date: ${escapeHtml(p.cmp08Date)}</div>` : ''}
+                  ${p.cmp08Arn ? `<div class="sub-arn">ARN: ${escapeHtml(p.cmp08Arn)}</div>` : ''}
+                </td>
+                <td style="text-align: right; font-weight: 600; color: #0369a1;">
+                  ${p.turnover ? '₹ ' + formatCurrency2Dec(p.turnover) : '--'}
+                </td>
+                <td style="text-align: right; font-weight: 600;">
+                  ${p.tax ? '₹ ' + formatCurrency2Dec(p.tax) : '--'}
+                </td>
+                <td>
+                  <span class="badge ${p.g4Status === 'Filed' ? 'badge-filed' : 'badge-pending'}">${escapeHtml(p.g4Status)}</span>
+                  ${p.g4Date ? `<div class="sub-info">Date: ${escapeHtml(p.g4Date)}</div>` : ''}
+                </td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      `;
+    }
+
+    const printHtml = `
+      <!DOCTYPE html>
+      <html>
+      <head>
+        <meta charset="utf-8">
+        <title>GST Return Filing Statement - ${escapeHtml(comp.name)}</title>
+        <style>
+          @page {
+            size: A4 portrait;
+            margin: 12mm 15mm;
+          }
+          * {
+            box-sizing: border-box;
+            -webkit-print-color-adjust: exact !important;
+            print-color-adjust: exact !important;
+          }
+          body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+            color: #0f172a;
+            margin: 0;
+            padding: 0;
+            background: #ffffff;
+            font-size: 11pt;
+            line-height: 1.4;
+          }
+          .header-box {
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-start;
+            border-bottom: 2px solid #0f172a;
+            padding-bottom: 12px;
+            margin-bottom: 14px;
+          }
+          .org-title {
+            font-size: 15pt;
+            font-weight: 800;
+            color: #1e3a8a;
+            letter-spacing: -0.02em;
+          }
+          .org-sub {
+            font-size: 8.5pt;
+            color: #64748b;
+            margin-top: 2px;
+          }
+          .report-tag {
+            text-align: right;
+          }
+          .report-badge {
+            display: inline-block;
+            background: #f1f5f9;
+            color: #0f172a;
+            font-size: 8.5pt;
+            font-weight: 700;
+            padding: 3px 8px;
+            border-radius: 4px;
+            border: 1px solid #cbd5e1;
+            text-transform: uppercase;
+          }
+          .report-date {
+            font-size: 8pt;
+            color: #64748b;
+            margin-top: 4px;
+          }
+          .company-profile {
+            background: #f8fafc;
+            border: 1px solid #e2e8f0;
+            border-radius: 6px;
+            padding: 12px 14px;
+            margin-bottom: 14px;
+          }
+          .comp-name-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            margin-bottom: 8px;
+          }
+          .comp-name {
+            font-size: 13pt;
+            font-weight: 700;
+            color: #0f172a;
+          }
+          .scheme-pill {
+            display: inline-block;
+            padding: 2px 8px;
+            border-radius: 999px;
+            font-size: 8pt;
+            font-weight: 700;
+            text-transform: uppercase;
+            background: #eff6ff;
+            color: #1d4ed8;
+            border: 1px solid #bfdbfe;
+          }
+          .profile-grid {
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            gap: 10px;
+            font-size: 9pt;
+          }
+          .grid-item .label {
+            font-size: 7.5pt;
+            font-weight: 700;
+            color: #64748b;
+            text-transform: uppercase;
+            margin-bottom: 2px;
+          }
+          .grid-item .value {
+            font-weight: 600;
+            color: #0f172a;
+          }
+          .grid-item .gstin {
+            font-family: monospace;
+            color: #047857;
+            font-weight: 700;
+          }
+          .summary-bar {
+            display: flex;
+            justify-content: space-between;
+            background: #eff6ff;
+            border: 1px solid #dbeafe;
+            border-radius: 6px;
+            padding: 8px 14px;
+            margin-bottom: 14px;
+            font-size: 9pt;
+          }
+          .summary-item strong {
+            color: #1e40af;
+          }
+          .print-table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 9pt;
+            margin-bottom: 20px;
+          }
+          .print-table th {
+            background: #f1f5f9;
+            color: #334155;
+            font-weight: 700;
+            text-transform: uppercase;
+            font-size: 8pt;
+            letter-spacing: 0.03em;
+            padding: 8px 10px;
+            border: 1px solid #cbd5e1;
+            text-align: left;
+          }
+          .print-table td {
+            padding: 8px 10px;
+            border: 1px solid #e2e8f0;
+            vertical-align: top;
+          }
+          .print-table tr:nth-child(even) td {
+            background: #fafafa;
+          }
+          .badge {
+            display: inline-block;
+            padding: 1px 6px;
+            border-radius: 999px;
+            font-size: 7.5pt;
+            font-weight: 700;
+            text-transform: uppercase;
+          }
+          .badge-filed {
+            background: #dcfce7;
+            color: #15803d;
+            border: 1px solid #86efac;
+          }
+          .badge-pending {
+            background: #fee2e2;
+            color: #b91c1c;
+            border: 1px solid #fca5a5;
+          }
+          .sub-info {
+            font-size: 7.5pt;
+            color: #047857;
+            margin-top: 2px;
+            font-weight: 500;
+          }
+          .sub-arn {
+            font-size: 7pt;
+            color: #64748b;
+            font-family: monospace;
+            margin-top: 1px;
+          }
+          .footer-box {
+            margin-top: 30px;
+            border-top: 1px solid #cbd5e1;
+            padding-top: 14px;
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-end;
+            font-size: 8pt;
+            color: #64748b;
+          }
+          .sign-box {
+            text-align: center;
+            width: 160px;
+            border-top: 1px dashed #64748b;
+            padding-top: 4px;
+            font-size: 8pt;
+          }
+        </style>
+      </head>
+      <body>
+        <div class="header-box">
+          <div>
+            <div class="org-title">ClientLedger Pro</div>
+            <div class="org-sub">GST Returns Filing &amp; Statutory Compliance Tracker</div>
+          </div>
+          <div class="report-tag">
+            <span class="report-badge">GST Compliance Statement</span>
+            <div class="report-date">${printDate}</div>
+          </div>
+        </div>
+
+        <div class="company-profile">
+          <div class="comp-name-row">
+            <div class="comp-name">${escapeHtml(comp.name)}</div>
+            <span class="scheme-pill">${escapeHtml(comp.schemeLabel)}</span>
+          </div>
+          <div class="profile-grid">
+            <div class="grid-item">
+              <div class="label">GSTIN</div>
+              <div class="value gstin">${escapeHtml(comp.gst || 'Not Available')}</div>
+            </div>
+            <div class="grid-item">
+              <div class="label">Portal Username</div>
+              <div class="value">${escapeHtml(comp.user || '--')}</div>
+            </div>
+            <div class="grid-item">
+              <div class="label">Premises &amp; Rent</div>
+              <div class="value">${escapeHtml(comp.rent || 'Own')} ${comp.rentAmount ? '(₹' + formatCurrency2Dec(comp.rentAmount) + ')' : ''}</div>
+            </div>
+            <div class="grid-item">
+              <div class="label">Filing Status</div>
+              <div class="value" style="color: ${comp.filedCount > 0 ? '#15803d' : '#b91c1c'}; font-weight: 700;">
+                ${comp.filedCount > 0 ? comp.filedCount + ' Periods Filed' : 'All Pending'}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="summary-bar">
+          <div class="summary-item">Tracked Periods: <strong>${comp.totalPeriods || 0}</strong></div>
+          <div class="summary-item">Returns Filed: <strong>${comp.filedCount || 0}</strong></div>
+          <div class="summary-item">Total Recorded Tax: <strong>₹ ${formatCurrency2Dec(comp.totalTax || 0, '0.00')}</strong></div>
+          <div class="summary-item">Latest Filing: <strong>${comp.latestFiledDate || comp.latestFiledPeriod || 'None'}</strong></div>
+        </div>
+
+        <div style="font-size: 9pt; font-weight: 700; color: #334155; text-transform: uppercase; margin-bottom: 6px; letter-spacing: 0.03em;">
+          Statutory Return Filing Details (${activeMasterPeriodFilter === 'filled_only' ? 'Filled Periods Only' : 'All Periods'})
+        </div>
+
+        ${tableHtml}
+
+        <div class="footer-box">
+          <div>
+            <div>Computer-generated GST compliance statement from ClientLedger Pro.</div>
+            <div>Valid for internal audit, client verification, and compliance record keeping.</div>
+          </div>
+          <div class="sign-box">
+            Authorized Signatory
+          </div>
+        </div>
+      </body>
+      </html>
+    `;
+
+    // Print using an invisible iframe to maintain app state
+    let printFrame = document.getElementById('masterPrintIframe');
+    if (!printFrame) {
+      printFrame = document.createElement('iframe');
+      printFrame.id = 'masterPrintIframe';
+      printFrame.style.position = 'fixed';
+      printFrame.style.right = '0';
+      printFrame.style.bottom = '0';
+      printFrame.style.width = '0';
+      printFrame.style.height = '0';
+      printFrame.style.border = '0';
+      document.body.appendChild(printFrame);
+    }
+
+    const frameDoc = printFrame.contentWindow.document;
+    frameDoc.open();
+    frameDoc.write(printHtml);
+    frameDoc.close();
+
+    setTimeout(() => {
+      try {
+        printFrame.contentWindow.focus();
+        printFrame.contentWindow.print();
+      } catch (err) {
+        // Fallback to popup window if iframe print is blocked
+        const pWin = window.open('', '_blank');
+        if (pWin) {
+          pWin.document.write(printHtml);
+          pWin.document.close();
+          pWin.focus();
+          pWin.print();
+        }
+      }
+    }, 250);
+  }
+
+  function openMasterEditFiling(companyId, scheme, period) {
+    const allCompanies = getUnifiedMasterCompanies();
+    const comp = allCompanies.find(c => c.id === companyId && c.scheme === scheme);
+    if (!comp) return;
+
+    document.getElementById('editFilingClientId').value = companyId;
+    document.getElementById('editFilingScheme').value = scheme;
+    document.getElementById('editFilingPeriod').value = period;
+
+    const subTitle = document.getElementById('modalEditFilingSubtitle');
+    if (subTitle) subTitle.textContent = `${comp.name} • ${period} (${comp.schemeLabel})`;
+
+    const fieldsContainer = document.getElementById('editFilingFieldsContainer');
+    if (!fieldsContainer) return;
+
+    if (scheme === 'monthly') {
+      const filings = (masterData.filings && masterData.filings[period]) ? (masterData.filings[period][companyId] || {}) : {};
+      fieldsContainer.innerHTML = `
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 12px;">
+          <div class="form-group">
+            <label style="font-size: 0.78rem; font-weight: 600; color: #334155; display: block; margin-bottom: 4px;">GSTR-1 Status</label>
+            <select id="editM_gstr1" class="form-control">
+              <option value="Pending" ${filings.gstr1 !== 'Filed' ? 'selected' : ''}>Pending</option>
+              <option value="Filed" ${filings.gstr1 === 'Filed' ? 'selected' : ''}>Filed</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label style="font-size: 0.78rem; font-weight: 600; color: #334155; display: block; margin-bottom: 4px;">GSTR-1 Filing Date</label>
+            <input type="date" id="editM_gstr1Date" class="form-control" value="${escapeHtml(filings.gstr1Date || '')}">
+          </div>
+        </div>
+        <div class="form-group" style="margin-bottom: 12px;">
+          <label style="font-size: 0.78rem; font-weight: 600; color: #334155; display: block; margin-bottom: 4px;">GSTR-1 ARN</label>
+          <input type="text" id="editM_gstr1Arn" class="form-control" placeholder="e.g. AA3609260012345" value="${escapeHtml(filings.gstr1Arn || '')}">
+        </div>
+
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 12px; padding-top: 10px; border-top: 1px dashed #e2e8f0;">
+          <div class="form-group">
+            <label style="font-size: 0.78rem; font-weight: 600; color: #334155; display: block; margin-bottom: 4px;">GSTR-3B Status</label>
+            <select id="editM_gstr3b" class="form-control">
+              <option value="Pending" ${filings.gstr3b !== 'Filed' ? 'selected' : ''}>Pending</option>
+              <option value="Filed" ${filings.gstr3b === 'Filed' ? 'selected' : ''}>Filed</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label style="font-size: 0.78rem; font-weight: 600; color: #334155; display: block; margin-bottom: 4px;">GSTR-3B Filing Date</label>
+            <input type="date" id="editM_gstr3bDate" class="form-control" value="${escapeHtml(filings.gstr3bDate || '')}">
+          </div>
+        </div>
+        <div class="form-group" style="margin-bottom: 12px;">
+          <label style="font-size: 0.78rem; font-weight: 600; color: #334155; display: block; margin-bottom: 4px;">GSTR-3B ARN</label>
+          <input type="text" id="editM_gstr3bArn" class="form-control" placeholder="e.g. AA3609260098765" value="${escapeHtml(filings.gstr3bArn || '')}">
+        </div>
+
+        <div class="form-group" style="margin-bottom: 12px; padding-top: 10px; border-top: 1px dashed #e2e8f0;">
+          <label style="font-size: 0.78rem; font-weight: 600; color: #334155; display: block; margin-bottom: 4px;">Taxable / Tax Amount (₹)</label>
+          <input type="number" id="editM_tax" class="form-control" placeholder="0" value="${escapeHtml(filings.taxableAmount || '')}">
+        </div>
+      `;
+    } else if (scheme === 'qrmp') {
+      const filings = (masterData.qrmpFilings && masterData.qrmpFilings[period]) ? (masterData.qrmpFilings[period][companyId] || {}) : {};
+      fieldsContainer.innerHTML = `
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 12px;">
+          <div class="form-group">
+            <label style="font-size: 0.78rem; font-weight: 600; color: #334155; display: block; margin-bottom: 4px;">M1 (IFF) Date</label>
+            <input type="date" id="editQ_m1Date" class="form-control" value="${escapeHtml(filings.m1IffDate || '')}">
+          </div>
+          <div class="form-group">
+            <label style="font-size: 0.78rem; font-weight: 600; color: #334155; display: block; margin-bottom: 4px;">M2 (IFF) Date</label>
+            <input type="date" id="editQ_m2Date" class="form-control" value="${escapeHtml(filings.m2IffDate || '')}">
+          </div>
+        </div>
+        <div class="form-group" style="margin-bottom: 12px;">
+          <label style="font-size: 0.78rem; font-weight: 600; color: #334155; display: block; margin-bottom: 4px;">M3 (GSTR-1) Date</label>
+          <input type="date" id="editQ_m3Date" class="form-control" value="${escapeHtml(filings.m3Gstr1Date || '')}">
+        </div>
+
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 12px; padding-top: 10px; border-top: 1px dashed #e2e8f0;">
+          <div class="form-group">
+            <label style="font-size: 0.78rem; font-weight: 600; color: #334155; display: block; margin-bottom: 4px;">GSTR-3B Status</label>
+            <select id="editQ_gstr3b" class="form-control">
+              <option value="Pending" ${filings.gstr3b !== 'Filed' ? 'selected' : ''}>Pending</option>
+              <option value="Filed" ${filings.gstr3b === 'Filed' ? 'selected' : ''}>Filed</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label style="font-size: 0.78rem; font-weight: 600; color: #334155; display: block; margin-bottom: 4px;">GSTR-3B Date</label>
+            <input type="date" id="editQ_gstr3bDate" class="form-control" value="${escapeHtml(filings.gstr3bDate || '')}">
+          </div>
+        </div>
+        <div class="form-group" style="margin-bottom: 12px;">
+          <label style="font-size: 0.78rem; font-weight: 600; color: #334155; display: block; margin-bottom: 4px;">Tax Amount (₹)</label>
+          <input type="number" id="editQ_tax" class="form-control" placeholder="0" value="${escapeHtml(filings.taxableAmount || '')}">
+        </div>
+      `;
+    } else if (scheme === 'composition') {
+      const filings = (masterData.compositionFilings && masterData.compositionFilings[period]) ? (masterData.compositionFilings[period][companyId] || {}) : {};
+      fieldsContainer.innerHTML = `
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 12px;">
+          <div class="form-group">
+            <label style="font-size: 0.78rem; font-weight: 600; color: #334155; display: block; margin-bottom: 4px;">CMP-08 Status</label>
+            <select id="editC_cmp08" class="form-control">
+              <option value="Pending" ${filings.cmp08 !== 'Filed' ? 'selected' : ''}>Pending</option>
+              <option value="Filed" ${filings.cmp08 === 'Filed' ? 'selected' : ''}>Filed</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label style="font-size: 0.78rem; font-weight: 600; color: #334155; display: block; margin-bottom: 4px;">CMP-08 Filing Date</label>
+            <input type="date" id="editC_cmp08Date" class="form-control" value="${escapeHtml(filings.cmp08Date || '')}">
+          </div>
+        </div>
+        <div class="form-group" style="margin-bottom: 12px;">
+          <label style="font-size: 0.78rem; font-weight: 600; color: #334155; display: block; margin-bottom: 4px;">CMP-08 ARN</label>
+          <input type="text" id="editC_cmp08Arn" class="form-control" placeholder="e.g. AA3609260055443" value="${escapeHtml(filings.cmp08Arn || '')}">
+        </div>
+
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 12px; padding-top: 10px; border-top: 1px dashed #e2e8f0;">
+          <div class="form-group">
+            <label style="font-size: 0.78rem; font-weight: 600; color: #334155; display: block; margin-bottom: 4px;">Taxable Turnover (₹)</label>
+            <input type="number" id="editC_turnover" class="form-control" placeholder="0" value="${escapeHtml(filings.taxableTurnover || '')}">
+          </div>
+          <div class="form-group">
+            <label style="font-size: 0.78rem; font-weight: 600; color: #334155; display: block; margin-bottom: 4px;">Tax Amount (₹)</label>
+            <input type="number" id="editC_tax" class="form-control" placeholder="0" value="${escapeHtml(filings.taxAmount || '')}">
+          </div>
+        </div>
+
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 12px; padding-top: 10px; border-top: 1px dashed #e2e8f0;">
+          <div class="form-group">
+            <label style="font-size: 0.78rem; font-weight: 600; color: #334155; display: block; margin-bottom: 4px;">GSTR-4 (Annual) Status</label>
+            <select id="editC_g4" class="form-control">
+              <option value="Pending" ${filings.gstr4 !== 'Filed' ? 'selected' : ''}>Pending</option>
+              <option value="Filed" ${filings.gstr4 === 'Filed' ? 'selected' : ''}>Filed</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label style="font-size: 0.78rem; font-weight: 600; color: #334155; display: block; margin-bottom: 4px;">GSTR-4 Filing Date</label>
+            <input type="date" id="editC_g4Date" class="form-control" value="${escapeHtml(filings.gstr4Date || '')}">
+          </div>
+        </div>
+      `;
+    }
+
+    const modal = document.getElementById('modalMasterEditFiling');
+    if (modal) modal.style.display = 'flex';
+  }
+
+  async function handleSaveMasterFiling(e) {
+    if (e) e.preventDefault();
+    const companyId = document.getElementById('editFilingClientId').value;
+    const scheme = document.getElementById('editFilingScheme').value;
+    const period = document.getElementById('editFilingPeriod').value;
+
+    if (!companyId || !scheme || !period) return;
+
+    let updates = {};
+
+    if (scheme === 'monthly') {
+      const g1 = document.getElementById('editM_gstr1').value;
+      const g1Date = document.getElementById('editM_gstr1Date').value;
+      const g1Arn = document.getElementById('editM_gstr1Arn').value.trim();
+      const g3b = document.getElementById('editM_gstr3b').value;
+      const g3bDate = document.getElementById('editM_gstr3bDate').value;
+      const g3bArn = document.getElementById('editM_gstr3bArn').value.trim();
+      const tax = document.getElementById('editM_tax').value.trim();
+
+      updates = {
+        gstr1: g1,
+        gstr1Date: g1 === 'Filed' ? g1Date : '',
+        gstr1Arn: g1 === 'Filed' ? g1Arn : '',
+        gstr3b: g3b,
+        gstr3bDate: g3b === 'Filed' ? g3bDate : '',
+        gstr3bArn: g3b === 'Filed' ? g3bArn : '',
+        taxableAmount: tax
+      };
+
+      try {
+        await apiFetch(`/api/filings/${encodeURIComponent(period)}/${encodeURIComponent(companyId)}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(updates)
+        });
+      } catch (err) {
+        console.warn('API update failed, updating local state only:', err);
+      }
+
+      if (!masterData.filings) masterData.filings = {};
+      if (!masterData.filings[period]) masterData.filings[period] = {};
+      masterData.filings[period][companyId] = { ...(masterData.filings[period][companyId] || {}), ...updates };
+
+      if (currentMonth === period && allFilings) {
+        const item = allFilings.find(f => f.id === companyId);
+        if (item) Object.assign(item, updates);
+      }
+    } else if (scheme === 'qrmp') {
+      const m1Date = document.getElementById('editQ_m1Date').value;
+      const m2Date = document.getElementById('editQ_m2Date').value;
+      const m3Date = document.getElementById('editQ_m3Date').value;
+      const g3b = document.getElementById('editQ_gstr3b').value;
+      const g3bDate = document.getElementById('editQ_gstr3bDate').value;
+      const tax = document.getElementById('editQ_tax').value.trim();
+
+      updates = {
+        m1Iff: m1Date ? 'Filed' : 'Pending',
+        m1IffDate: m1Date,
+        m2Iff: m2Date ? 'Filed' : 'Pending',
+        m2IffDate: m2Date,
+        m3Gstr1: m3Date ? 'Filed' : 'Pending',
+        m3Gstr1Date: m3Date,
+        gstr3b: g3b,
+        gstr3bDate: g3b === 'Filed' ? g3bDate : '',
+        taxableAmount: tax
+      };
+
+      try {
+        await apiFetch(`/api/qrmp/filings/${encodeURIComponent(period)}/${encodeURIComponent(companyId)}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(updates)
+        });
+      } catch (err) {
+        console.warn('API QRMP update failed, updating local state only:', err);
+      }
+
+      if (!masterData.qrmpFilings) masterData.qrmpFilings = {};
+      if (!masterData.qrmpFilings[period]) masterData.qrmpFilings[period] = {};
+      masterData.qrmpFilings[period][companyId] = { ...(masterData.qrmpFilings[period][companyId] || {}), ...updates };
+
+      if (currentQrmpQuarter === period && allQrmpFilings) {
+        const item = allQrmpFilings.find(f => f.id === companyId);
+        if (item) Object.assign(item, updates);
+      }
+    } else if (scheme === 'composition') {
+      const cmp08 = document.getElementById('editC_cmp08').value;
+      const cmp08Date = document.getElementById('editC_cmp08Date').value;
+      const cmp08Arn = document.getElementById('editC_cmp08Arn').value.trim();
+      const turnover = document.getElementById('editC_turnover').value.trim();
+      const tax = document.getElementById('editC_tax').value.trim();
+      const g4 = document.getElementById('editC_g4').value;
+      const g4Date = document.getElementById('editC_g4Date').value;
+
+      updates = {
+        cmp08: cmp08,
+        cmp08Date: cmp08 === 'Filed' ? cmp08Date : '',
+        cmp08Arn: cmp08 === 'Filed' ? cmp08Arn : '',
+        taxableTurnover: turnover,
+        taxAmount: tax,
+        gstr4: g4,
+        gstr4Date: g4 === 'Filed' ? g4Date : ''
+      };
+
+      try {
+        await apiFetch(`/api/composition/filings/${encodeURIComponent(period)}/${encodeURIComponent(companyId)}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(updates)
+        });
+      } catch (err) {
+        console.warn('API Composition update failed, updating local state only:', err);
+      }
+
+      if (!masterData.compositionFilings) masterData.compositionFilings = {};
+      if (!masterData.compositionFilings[period]) masterData.compositionFilings[period] = {};
+      masterData.compositionFilings[period][companyId] = { ...(masterData.compositionFilings[period][companyId] || {}), ...updates };
+
+      if (currentCompositionQuarter === period && allCompositionFilings) {
+        const item = allCompositionFilings.find(f => f.id === companyId);
+        if (item) Object.assign(item, updates);
+      }
+    }
+
+    const editModal = document.getElementById('modalMasterEditFiling');
+    if (editModal) editModal.style.display = 'none';
+
+    showToast(`✓ Saved filing details for ${period}`);
+    openMasterCompanyDetail(companyId, scheme);
+    renderMasterTable();
+  }
+
+  function exportMasterCSV() {
+    const companies = getUnifiedMasterCompanies();
+    if (!companies || companies.length === 0) {
+      showToast('No master companies available for export');
+      return;
+    }
+    const headers = ['S.NO', 'SCHEME', 'COMPANY NAME', 'USER NAME', 'GSTIN', 'PREMISES / RENT', 'RENT AMOUNT', 'FILED RETURNS', 'TOTAL TAX (Rs)', 'LATEST FILED PERIOD'];
+    const rows = companies.map((c, i) => [
+      i + 1,
+      c.schemeLabel,
+      `"${(c.name || '').replace(/"/g, '""')}"`,
+      `"${(c.user || '').replace(/"/g, '""')}"`,
+      `"${(c.gst || '').replace(/"/g, '""')}"`,
+      c.rent || 'Own',
+      c.rentAmount ? formatAmount2Dec(c.rentAmount) : '',
+      c.filedCount,
+      c.totalTax ? formatAmount2Dec(c.totalTax) : '0.00',
+      c.latestFiledPeriod || ''
+    ]);
+
+    const csvContent = [headers.join(','), ...rows.map(r => r.join(','))].join('\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `GST_Master_Compliance_Directory_${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    showToast('Downloaded Master Compliance CSV');
+  }
+
+  function copyMasterText(text, msg) {
+    if (!text) return;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(() => {
+        showToast(msg || 'Copied to clipboard');
+      }).catch(() => {
+        showToast(msg || 'Copied to clipboard');
+      });
+    } else {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      document.body.removeChild(ta);
+      showToast(msg || 'Copied to clipboard');
+    }
+  }
+
+  // Expose helpers globally so inline handlers and parent dashboard can call them
+  window.switchScheme = switchScheme;
+  window.openMasterCompanyDetail = openMasterCompanyDetail;
+  window.openMasterEditFiling = openMasterEditFiling;
+  window.setMasterSchemeFilter = setMasterSchemeFilter;
+  window.resetMasterFilters = resetMasterFilters;
+  window.copyMasterText = copyMasterText;
+  window.setMasterPeriodFilter = setMasterPeriodFilter;
+  window.loadMasterDataAndRender = loadMasterDataAndRender;
+  window.printMasterCompanyDetails = printMasterCompanyDetails;
+
 
   function updateBulkBar() {
     const count = selectedIds.size;

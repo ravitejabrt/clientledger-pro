@@ -212,6 +212,7 @@ function matches(pathname) {
   if (pathname.startsWith('/api/qrmp/')) return true;
   if (pathname.startsWith('/api/composition/')) return true;
   if (pathname.startsWith('/api/export/')) return true;
+  if (pathname === '/api/master-data' || pathname.startsWith('/api/master-data')) return true;
   return false;
 }
 
@@ -240,6 +241,24 @@ async function handleRequest(req, res, pathname, parsedUrl) {
   }
 
   // --- API ROUTES ---
+
+  // GET /api/master-data - Unified Master Data endpoint for all Monthly, QRMP, and Composition records
+  if (method === 'GET' && (pathname === '/api/master-data' || pathname === '/api/master-data/')) {
+    const db = readDb();
+    return sendJson(res, 200, {
+      success: true,
+      clients: db.clients || [],
+      months: db.months || [],
+      filings: db.filings || {},
+      qrmpClients: db.qrmpClients || [],
+      qrmpQuarters: db.qrmpQuarters || [],
+      qrmpFilings: db.qrmpFilings || {},
+      compositionClients: db.compositionClients || [],
+      compositionQuarters: db.compositionQuarters || [],
+      compositionFilings: db.compositionFilings || {},
+      periodConfig: db.periodConfig || {}
+    });
+  }
 
   // GET /api/months - List all months with summary statistics
   if (method === 'GET' && pathname === '/api/months') {

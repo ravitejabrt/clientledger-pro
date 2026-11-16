@@ -84,6 +84,13 @@
             <span class="tab-pill tab-pill-comp">CMP-08</span>
           </span>
         </button>
+        <button class="scheme-tab-btn" data-scheme="master" id="tabMaster" title="Master Compliance Directory - All Companies">
+          <span class="tab-icon">🏢</span>
+          <span class="tab-title-wrap">
+            <span class="tab-text">Master</span>
+            <span class="tab-pill tab-pill-master">All (148)</span>
+          </span>
+        </button>
       </div>
     </nav>
 
@@ -172,8 +179,8 @@
 
         <!-- View Switcher (App Cards vs Table) -->
         <div class="view-toggle-group" id="monthlyViewToggleGroup">
-          <button type="button" class="view-toggle-btn active" data-mode="cards" id="btnMonthlyCards" title="Mobile App Cards View">📱 Cards</button>
-          <button type="button" class="view-toggle-btn" data-mode="table" id="btnMonthlyTable" title="Spreadsheet Table View">📊 Table</button>
+          <button type="button" class="view-toggle-btn" data-mode="cards" id="btnMonthlyCards" title="Mobile App Cards View">📱 Cards</button>
+          <button type="button" class="view-toggle-btn active" data-mode="table" id="btnMonthlyTable" title="Spreadsheet Table View">📊 Table</button>
         </div>
 
         <div class="gst-portal-link">
@@ -198,7 +205,7 @@
       </div>
 
       <!-- Main Data Table Container -->
-      <section class="table-card">
+      <section class="table-card view-mode-table">
         <div class="mobile-table-scroll-hint">
           <span class="scroll-hint-arrow">←</span>
           <span>Swipe table horizontally to view all filing fields &amp; actions</span>
@@ -330,8 +337,8 @@
 
           <!-- View Switcher (App Cards vs Table) -->
           <div class="view-toggle-group" id="qrmpViewToggleGroup">
-            <button type="button" class="view-toggle-btn active" data-mode="cards" id="btnQrmpCards" title="Mobile App Cards View">📱 Cards</button>
-            <button type="button" class="view-toggle-btn" data-mode="table" id="btnQrmpTable" title="Spreadsheet Table View">📊 Table</button>
+            <button type="button" class="view-toggle-btn" data-mode="cards" id="btnQrmpCards" title="Mobile App Cards View">📱 Cards</button>
+            <button type="button" class="view-toggle-btn active" data-mode="table" id="btnQrmpTable" title="Spreadsheet Table View">📊 Table</button>
           </div>
 
           <div class="gst-portal-link">
@@ -343,7 +350,7 @@
         </section>
 
         <!-- QRMP Data Table Container -->
-        <section class="table-card">
+        <section class="table-card view-mode-table">
           <div class="mobile-table-scroll-hint">
             <span class="scroll-hint-arrow">←</span>
             <span>Swipe table horizontally to view all quarterly fields &amp; actions</span>
@@ -458,8 +465,8 @@
 
           <!-- View Switcher (App Cards vs Table) -->
           <div class="view-toggle-group" id="compViewToggleGroup">
-            <button type="button" class="view-toggle-btn active" data-mode="cards" id="btnCompCards" title="Mobile App Cards View">📱 Cards</button>
-            <button type="button" class="view-toggle-btn" data-mode="table" id="btnCompTable" title="Spreadsheet Table View">📊 Table</button>
+            <button type="button" class="view-toggle-btn" data-mode="cards" id="btnCompCards" title="Mobile App Cards View">📱 Cards</button>
+            <button type="button" class="view-toggle-btn active" data-mode="table" id="btnCompTable" title="Spreadsheet Table View">📊 Table</button>
           </div>
 
           <div class="gst-portal-link">
@@ -471,7 +478,7 @@
         </section>
 
         <!-- Composition Data Table Container -->
-        <section class="table-card">
+        <section class="table-card view-mode-table">
           <div class="mobile-table-scroll-hint">
             <span class="scroll-hint-arrow">←</span>
             <span>Swipe table horizontally to view all composition fields &amp; actions</span>
@@ -508,6 +515,199 @@
           </div>
         </section>
       </div> <!-- End #viewComposition -->
+
+      <!-- 4. MASTER COMPLIANCE DIRECTORY VIEW (Unified Monthly, QRMP & Composition Directory) -->
+      <div id="viewMaster" class="scheme-view" style="display: none;">
+        
+        <!-- Master Hero Header Bar -->
+        <div class="master-hero-header">
+          <div class="master-hero-left">
+            <div class="master-hero-icon-box">🏢</div>
+            <div>
+              <div class="master-hero-title-row">
+                <h2 class="master-hero-title">GST Master Compliance Directory</h2>
+                <span class="master-hero-badge">148 Companies</span>
+              </div>
+              <p class="master-hero-desc">Unified compliance records &amp; filed dates for Monthly (63 Regular 3B), QRMP (62 Quarterly), and Composition (23 CMP-08)</p>
+            </div>
+          </div>
+          <div class="master-hero-right">
+            <button type="button" id="btnMasterExportCsvTop" class="btn btn-sm btn-excel-download" title="Download Master Compliance CSV">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
+              <span>Export CSV</span>
+            </button>
+            <button type="button" id="btnMasterRefresh" class="btn btn-sm btn-outline-white" title="Refresh Master Database">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
+              <span>Refresh</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Master KPI Metric Cards Grid -->
+        <section class="master-kpi-grid">
+          <!-- Card 1: All Schemes -->
+          <div class="master-kpi-card card-all-schemes active" id="kpiCardMasterTotal" title="Filter: All 148 Registered Companies">
+            <div class="kpi-top">
+              <span class="kpi-tag">ALL SCHEMES</span>
+              <span class="kpi-icon-wrap">🏢</span>
+            </div>
+            <div class="kpi-num" id="kpiMasterTotal">148</div>
+            <div class="kpi-footer-text">Total Registered Shops</div>
+          </div>
+
+          <!-- Card 2: Monthly 3B -->
+          <div class="master-kpi-card card-monthly-scheme" id="kpiCardMasterMonthly" title="Filter: Monthly Regular 3B (63 Shops)">
+            <div class="kpi-top">
+              <span class="kpi-tag">MONTHLY (3B)</span>
+              <span class="kpi-icon-wrap">📅</span>
+            </div>
+            <div class="kpi-num" id="kpiMasterMonthly">63</div>
+            <div class="kpi-footer-text">Monthly GSTR-1 &amp; 3B</div>
+          </div>
+
+          <!-- Card 3: QRMP Quarterly -->
+          <div class="master-kpi-card card-qrmp-scheme" id="kpiCardMasterQrmp" title="Filter: QRMP Quarterly (62 Shops)">
+            <div class="kpi-top">
+              <span class="kpi-tag">QRMP (QUARTERLY)</span>
+              <span class="kpi-icon-wrap">📊</span>
+            </div>
+            <div class="kpi-num" id="kpiMasterQrmp">62</div>
+            <div class="kpi-footer-text">Quarterly 3B + IFF</div>
+          </div>
+
+          <!-- Card 4: Composition CMP-08 -->
+          <div class="master-kpi-card card-comp-scheme" id="kpiCardMasterComp" title="Filter: Composition CMP-08 (23 Shops)">
+            <div class="kpi-top">
+              <span class="kpi-tag">COMPOSITION</span>
+              <span class="kpi-icon-wrap">🏷️</span>
+            </div>
+            <div class="kpi-num" id="kpiMasterComp">23</div>
+            <div class="kpi-footer-text">Sec 10 CMP-08 &amp; GSTR-4</div>
+          </div>
+
+          <!-- Card 5: Recorded Compliance -->
+          <div class="master-kpi-card card-compliance-scheme" id="kpiCardMasterFiled" title="Total filed returns across all periods">
+            <div class="kpi-top">
+              <span class="kpi-tag">FILED RETURNS</span>
+              <span class="kpi-icon-wrap">✓</span>
+            </div>
+            <div class="kpi-num" id="kpiMasterFiled">126</div>
+            <div class="kpi-footer-text" id="kpiMasterFiledSubtext">Recorded Filed Returns</div>
+          </div>
+        </section>
+
+        <!-- Redesigned Controls & Filter Bar -->
+        <section class="master-controls-bar">
+          <!-- Search Box -->
+          <div class="master-search-wrap">
+            <svg class="search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+            <input type="text" id="masterSearchInput" placeholder="Search by shop name, username, GSTIN, or rent..." autocomplete="off">
+            <button type="button" id="btnMasterClearSearch" class="btn-clear-search" style="display: none;" title="Clear search">&times;</button>
+          </div>
+
+          <!-- Scheme Filter Segmented Pills -->
+          <div class="master-scheme-pills">
+            <button type="button" class="master-pill-btn active" data-scheme-filter="all" id="pillMasterAll">
+              <span>All Schemes</span>
+              <span class="count-badge badge-all" id="badgeMasterAll">148</span>
+            </button>
+            <button type="button" class="master-pill-btn" data-scheme-filter="monthly" id="pillMasterMonthly">
+              <span>📅 Monthly</span>
+              <span class="count-badge badge-monthly" id="badgeMasterMonthly">63</span>
+            </button>
+            <button type="button" class="master-pill-btn" data-scheme-filter="qrmp" id="pillMasterQrmp">
+              <span>📊 QRMP</span>
+              <span class="count-badge badge-qrmp" id="badgeMasterQrmp">62</span>
+            </button>
+            <button type="button" class="master-pill-btn" data-scheme-filter="composition" id="pillMasterComp">
+              <span>🏷️ Composition</span>
+              <span class="count-badge badge-comp" id="badgeMasterComp">23</span>
+            </button>
+          </div>
+
+          <!-- Secondary Filters & Actions -->
+          <div class="master-filter-actions">
+            <!-- Filing Status Dropdown -->
+            <select id="masterStatusFilter" class="master-select-filter" title="Filter by Return Status">
+              <option value="all">All Filing Statuses</option>
+              <option value="has_filed">✓ Has Filed Returns</option>
+              <option value="pending_only">⏳ Pending Only</option>
+            </select>
+
+            <!-- Premises Dropdown -->
+            <select id="masterPremisesFilter" class="master-select-filter" title="Filter by Premises">
+              <option value="all">All Premises</option>
+              <option value="rent">🏢 Rent Paying Only</option>
+              <option value="own">🏠 Own / Consent Only</option>
+            </select>
+
+            <!-- View Mode Switcher -->
+            <div class="master-view-switcher">
+              <button type="button" id="btnMasterTable" class="view-btn active" title="Spreadsheet Table View">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="3" y1="15" x2="21" y2="15"/><line x1="9" y1="3" x2="9" y2="21"/><line x1="15" y1="3" x2="15" y2="21"/></svg>
+                <span>Table</span>
+              </button>
+              <button type="button" id="btnMasterCards" class="view-btn" title="Client Cards View">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
+                <span>Cards</span>
+              </button>
+            </div>
+
+            <!-- Export CSV -->
+            <button type="button" id="btnMasterExportCsv" class="btn btn-outline-primary btn-sm master-export-btn" title="Export Master Company Directory to CSV">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
+              <span>CSV</span>
+            </button>
+          </div>
+        </section>
+
+        <!-- Master Table Card Container -->
+        <section class="master-table-card">
+          <!-- Status row -->
+          <div class="master-table-status-bar">
+            <div>
+              Showing <strong id="masterShowingCount">148</strong> of <strong id="masterTotalCount">148</strong> companies
+              <span id="masterFilterSummaryText" style="margin-left: 8px; color: #94a3b8;"></span>
+            </div>
+            <div style="font-size: 0.76rem; color: #64748b;">
+              💡 Click any company row to view full filed months, statutory dates, ARNs &amp; tax details
+            </div>
+          </div>
+
+          <!-- Spreadsheet Table Responsive Wrapper -->
+          <div class="table-responsive master-table-scroll" id="masterTableWrapper">
+            <table class="data-table master-table">
+              <thead>
+                <tr>
+                  <th width="45" style="text-align: center;">#</th>
+                  <th width="130">SCHEME</th>
+                  <th>COMPANY / SHOP NAME</th>
+                  <th width="140">USER NAME</th>
+                  <th width="210">GSTIN &amp; PORTAL LOGIN</th>
+                  <th width="150">PREMISES / RENT</th>
+                  <th width="180">COMPLIANCE STATUS</th>
+                  <th width="120" style="text-align: right;">RECORDED TAX</th>
+                  <th width="120" style="text-align: center;">ACTION</th>
+                </tr>
+              </thead>
+              <tbody id="masterTableBody">
+                <!-- Dynamically rendered Master company rows -->
+              </tbody>
+            </table>
+          </div>
+
+          <!-- Cards View Container (Shown when Cards mode is selected) -->
+          <div id="masterCardsContainer" class="master-cards-grid" style="display: none;"></div>
+
+          <!-- No results empty state -->
+          <div id="masterNoResults" class="master-empty-state" style="display: none;">
+            <div class="empty-icon">🔍</div>
+            <h3>No companies match your filters</h3>
+            <p>Try searching with another keyword or reset your scheme/status filters.</p>
+            <button type="button" id="btnResetMasterFilters" class="btn btn-sm btn-primary" style="margin-top: 12px;">Reset All Filters</button>
+          </div>
+        </section>
+      </div> <!-- End #viewMaster -->
     </main>
 
     <!-- Modal: Month-to-Month / Quarter-to-Quarter Rollover -->
@@ -601,14 +801,14 @@
                 <label for="addRentAmount">Rent Amount (₹) *:</label>
                 <div class="input-with-currency">
                   <span class="currency-prefix">₹</span>
-                  <input type="text" id="addRentAmount" class="form-control" placeholder="e.g. 5000" inputmode="numeric" pattern="[0-9]*" autocomplete="off">
+                  <input type="text" id="addRentAmount" class="form-control" placeholder="e.g. 5000.00" inputmode="decimal" autocomplete="off">
                 </div>
               </div>
               <div class="form-group col">
                 <label for="addTaxableAmount">Taxable Amount (₹):</label>
                 <div class="input-with-currency">
                   <span class="currency-prefix">₹</span>
-                  <input type="text" id="addTaxableAmount" class="form-control" placeholder="e.g. 50000" inputmode="numeric" pattern="[0-9]*" autocomplete="off">
+                  <input type="text" id="addTaxableAmount" class="form-control" placeholder="e.g. 50000.00" inputmode="decimal" autocomplete="off">
                 </div>
               </div>
               <div class="form-group col">
@@ -746,14 +946,14 @@
                 <label for="editShopInputRentAmount">Monthly Rent Amount (₹):</label>
                 <div class="input-with-currency">
                   <span class="currency-prefix">₹</span>
-                  <input type="text" id="editShopInputRentAmount" class="form-control" placeholder="e.g. 5000" inputmode="numeric" pattern="[0-9]*" autocomplete="off">
+                  <input type="text" id="editShopInputRentAmount" class="form-control" placeholder="e.g. 5000.00" inputmode="decimal" autocomplete="off">
                 </div>
               </div>
               <div class="form-group col">
                 <label for="editShopInputTaxableAmount">Taxable Amount (₹):</label>
                 <div class="input-with-currency">
                   <span class="currency-prefix">₹</span>
-                  <input type="text" id="editShopInputTaxableAmount" class="form-control" placeholder="e.g. 50000" inputmode="numeric" pattern="[0-9]*" autocomplete="off">
+                  <input type="text" id="editShopInputTaxableAmount" class="form-control" placeholder="e.g. 50000.00" inputmode="decimal" autocomplete="off">
                 </div>
               </div>
             </div>
@@ -782,6 +982,97 @@
             </div>
           </form>
         </div>
+      </div>
+    </div>
+
+    <!-- Modal: Master Company Return History (Filled Months GSTR1, 3B Dates & Tax) -->
+    <div id="modalMasterCompany" class="modal-backdrop" style="display: none;">
+      <div class="modal-dialog" style="max-width: 960px; width: 95%;">
+        <div class="modal-header">
+          <div class="modal-title-wrap">
+            <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+              <h3 id="modalMasterCompanyName" style="margin: 0; font-size: 1.15rem; color: #0f172a;">Company Name</h3>
+              <span id="modalMasterCompanySchemeBadge" class="scheme-pill">Monthly</span>
+            </div>
+            <p class="modal-desc" id="modalMasterCompanySubtitle" style="margin: 4px 0 0 0; font-size: 0.82rem; color: #64748b;">
+              User: <strong id="modalMasterUser" style="color: #0f172a;">--</strong> &bull; GSTIN: <strong id="modalMasterGstin" style="color: #059669; font-family: monospace;">--</strong> &bull; <span id="modalMasterRent">--</span>
+            </p>
+          </div>
+          <div style="display: flex; align-items: center; gap: 10px;">
+            <button type="button" id="btnMasterPrintReport" class="btn btn-sm btn-outline-primary" style="display: inline-flex; align-items: center; gap: 6px; font-weight: 600;" title="Print Company GST Filing History">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>
+              <span>Print Details</span>
+            </button>
+            <button class="modal-close" data-close="modalMasterCompany">&times;</button>
+          </div>
+        </div>
+
+        <div class="modal-body" style="padding: 16px 20px;">
+          <!-- Quick Statistics and Filter Pills -->
+          <div class="master-modal-stat-bar">
+            <div class="master-modal-stats">
+              <span class="stat-pill"><span class="label">Filled Periods:</span> <strong id="modalStatFilled">0 of 0</strong></span>
+              <span class="stat-pill"><span class="label">Recorded Tax / Turnover:</span> <strong id="modalStatTax" style="color: #4f46e5;">₹ 0</strong></span>
+              <span class="stat-pill"><span class="label">Latest Filing:</span> <strong id="modalStatDate">--</strong></span>
+            </div>
+            <div class="master-modal-period-filter">
+              <button type="button" id="btnMasterPeriodFilterFilled" class="btn btn-xs btn-primary active">✓ Filled Months Only</button>
+              <button type="button" id="btnMasterPeriodFilterAll" class="btn btn-xs btn-outline">All Periods</button>
+            </div>
+          </div>
+
+          <!-- Dynamic Periods Table / Container -->
+          <div id="masterCompanyPeriodsContainer" class="table-responsive" style="margin-top: 15px; max-height: 440px; overflow-y: auto;">
+            <!-- Populated dynamically with table of months/quarters, dates, and tax -->
+          </div>
+
+          <div id="masterCompanyEmptyPeriods" style="display: none; text-align: center; padding: 36px 16px; color: #64748b;">
+            <div style="font-size: 2.2rem; margin-bottom: 8px;">📋</div>
+            <h4 style="font-size: 1rem; color: #1e293b; margin: 0 0 4px 0;">No filled returns recorded yet for this company.</h4>
+            <p style="font-size: 0.82rem; color: #64748b; margin: 0;">Click "All Periods" above to view pending months/quarters statutory filing dates.</p>
+          </div>
+        </div>
+
+        <div class="modal-footer" style="display: flex; justify-content: space-between; align-items: center;">
+          <span style="font-size: 0.78rem; color: #64748b;">📄 Official GST Filing Compliance Report &bull; Ready to print or save as PDF</span>
+          <div style="display: flex; gap: 8px;">
+            <button type="button" class="btn btn-primary btn-sm" id="btnMasterPrintReportFooter" style="display: inline-flex; align-items: center; gap: 6px;">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>
+              <span>Print Details</span>
+            </button>
+            <button type="button" class="btn btn-secondary btn-sm" data-close="modalMasterCompany">Close</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Modal: Edit Filing Dates & Tax for Master Company -->
+    <div id="modalMasterEditFiling" class="modal-backdrop" style="display: none; z-index: 1050;">
+      <div class="modal-dialog" style="max-width: 520px; width: 95%;">
+        <div class="modal-header">
+          <div>
+            <h3 style="margin: 0; font-size: 1.1rem; display: flex; align-items: center; gap: 8px;">
+              <span>✏️</span> <span>Update Filing Dates &amp; Tax</span>
+            </h3>
+            <p id="modalEditFilingSubtitle" style="margin: 4px 0 0 0; font-size: 0.82rem; color: #64748b;">Company • Period</p>
+          </div>
+          <button class="modal-close" data-close="modalMasterEditFiling">&times;</button>
+        </div>
+        <form id="masterEditFilingForm">
+          <div class="modal-body" style="padding: 16px 20px;">
+            <input type="hidden" id="editFilingClientId">
+            <input type="hidden" id="editFilingScheme">
+            <input type="hidden" id="editFilingPeriod">
+
+            <div id="editFilingFieldsContainer">
+              <!-- Dynamically rendered inputs for Monthly, QRMP, or Composition -->
+            </div>
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-secondary" data-close="modalMasterEditFiling">Cancel</button>
+            <button type="submit" class="btn btn-primary" id="btnSaveMasterEditFiling">Save Details</button>
+          </div>
+        </form>
       </div>
     </div>
 

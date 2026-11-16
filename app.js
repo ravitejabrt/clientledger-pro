@@ -58,11 +58,22 @@
       to: '',
     },
     batchWhatsApp: null,
+    master: {
+      data: null,
+      activeSchemeFilter: 'all',
+      statusFilter: 'all',
+      premisesFilter: 'all',
+      searchQuery: '',
+      selectedCompany: null,
+      selectedPeriodFilter: 'filled_only',
+      editingFiling: null,
+    },
   };
 
   const STORAGE_KEY = 'clientledger_pro_data_v1';
   const EXPENSES_STORAGE_KEY = 'clientledger_pro_expenses_v1';
   const SETTINGS_KEY = 'clientledger_pro_settings_v1';
+  const MASTER_STORAGE_KEY = 'brt_gstr_master_data_v1';
   const AUTH_KEY = 'clientledger_auth_user';
 
   // Utilities
@@ -1448,6 +1459,17 @@ WHERE id = 'main_store';`;
   function showView(viewName) {
     if (!state.isAuthenticated) {
       showLoginScreen();
+      return;
+    }
+
+    if (viewName === 'master') {
+      this.showView('gstr');
+      setTimeout(() => {
+        const frame = document.getElementById('gstr-frame');
+        if (frame && frame.contentWindow && typeof frame.contentWindow.switchScheme === 'function') {
+          frame.contentWindow.switchScheme('master');
+        }
+      }, 150);
       return;
     }
 
@@ -6137,9 +6159,1483 @@ WHERE id = 'main_store';`;
     }
   }
 
+  // ==================== MASTER COMPLIANCE DIRECTORY (MONTHLY, QRMP, COMPOSITION) ====================
+
+  function getMasterFallbackData() {
+    if (typeof window !== 'undefined' && window.__LOCAL_FALLBACK_DB) {
+      try {
+        return JSON.parse(JSON.stringify(window.__LOCAL_FALLBACK_DB));
+      } catch (e) {
+        console.warn('Error cloning __LOCAL_FALLBACK_DB:', e);
+      }
+    }
+    return {
+      clients: [],
+      months: [],
+      filings: {},
+      qrmpClients: [],
+      qrmpQuarters: [],
+      qrmpFilings: {},
+      compositionClients: [],
+      compositionQuarters: [],
+      compositionFilings: {},
+      periodConfig: { activeMonth: 'NOV 2026' }
+    };
+  }
+
+  async function loadMasterData(forceReload = false) {
+    if (!forceReload && state.master.data && state.master.data.clients && state.master.data.clients.length > 0) {
+      return state.master.data;
+    }
+
+    // 1. Try local storage cache
+    let loadedFromLocal = false;
+    try {
+      const cached = localStorage.getItem(MASTER_STORAGE_KEY);
+      if (cached) {
+        const parsed = JSON.parse(cached);
+        if (parsed && Array.isArray(parsed.clients) && parsed.clients.length > 0) {
+          state.master.data = parsed;
+          loadedFromLocal = true;
+        }
+      }
+    } catch (e) {}
+
+    // 2. If not in local storage, use bundled initial-data.js
+    if (!loadedFromLocal || !state.master.data) {
+      state.master.data = getMasterFallbackData();
+    }
+
+    updateMasterKpis();
+
+    // 3. In background / live mode, fetch latest from server
+    try {
+      const res = await fetch('/api/master-data');
+      if (res.ok) {
+        const json = await res.json();
+        if (json && Array.isArray(json.clients) && json.clients.length > 0) {
+          state.master.data = json;
+          try {
+            localStorage.setItem(MASTER_STORAGE_KEY, JSON.stringify(json));
+          } catch (e) {}
+          updateMasterKpis();
+          if (state.activeView === 'master') {
+            renderMasterView();
+          }
+        }
+      }
+    } catch (err) {
+      // Offline / static file mode: initial-data.js works 100% flawlessly
+    }
+
+    return state.master.data;
+  }
+
+  function updateMasterKpis() {
+    const data = state.master.data;
+    if (!data) return;
+
+    const monthlyCount = (data.clients || []).length;
+    const qrmpCount = (data.qrmpClients || []).length;
+    const compCount = (data.compositionClients || []).length;
+    const totalCount = monthlyCount + qrmpCount + compCount;
+
+    // Update badges
+    const navMasterCount = document.getElementById('nav-master-count');
+    if (navMasterCount) navMasterCount.textContent = totalCount;
+
+    const badgeAll = document.getElementById('master-badge-all');
+    if (badgeAll) badgeAll.textContent = totalCount;
+
+    const badgeMonthly = document.getElementById('master-badge-monthly');
+    if (badgeMonthly) badgeMonthly.textContent = monthlyCount;
+
+    const badgeQrmp = document.getElementById('master-badge-qrmp');
+    if (badgeQrmp) badgeQrmp.textContent = qrmpCount;
+
+    const badgeComp = document.getElementById('master-badge-composition');
+    if (badgeComp) badgeComp.textContent = compCount;
+
+    // KPI cards
+    const kpiTotal = document.getElementById('master-kpi-total');
+    if (kpiTotal) kpiTotal.textContent = totalCount;
+
+    const kpiMonthly = document.getElementById('master-kpi-monthly');
+    if (kpiMonthly) kpiMonthly.textContent = monthlyCount;
+
+    const kpiQrmp = document.getElementById('master-kpi-qrmp');
+    if (kpiQrmp) kpiQrmp.textContent = qrmpCount;
+
+    const kpiComp = document.getElementById('master-kpi-composition');
+    if (kpiComp) kpiComp.textContent = compCount;
+
+    // Count filed returns across all schemes
+    let filedCount = 0;
+    // Monthly
+    if (data.filings) {
+      for (const m in data.filings) {
+        const mObj = data.filings[m] || {};
+        for (const cid in mObj) {
+          const rec = mObj[cid];
+          if (rec && (rec.gstr1 === 'Filed' || rec.gstr3b === 'Filed' || rec.gstr1Date || rec.gstr3bDate)) {
+            filedCount++;
+          }
+        }
+      }
+    }
+    // QRMP
+    if (data.qrmpFilings) {
+      for (const q in data.qrmpFilings) {
+        const qObj = data.qrmpFilings[q] || {};
+        for (const qid in qObj) {
+          const rec = qObj[qid];
+          if (rec && (rec.m1Gstr1 === 'Filed' || rec.m2Gstr1 === 'Filed' || rec.m3Gstr1 === 'Filed' || rec.gstr3b === 'Filed' || rec.gstr3bDate)) {
+            filedCount++;
+          }
+        }
+      }
+    }
+    // Composition
+    if (data.compositionFilings) {
+      for (const c in data.compositionFilings) {
+        const cObj = data.compositionFilings[c] || {};
+        for (const cid in cObj) {
+          const rec = cObj[cid];
+          if (rec && (rec.cmp08 === 'Filed' || rec.gstr4 === 'Filed' || rec.cmp08Date)) {
+            filedCount++;
+          }
+        }
+      }
+    }
+
+    const kpiFiled = document.getElementById('master-kpi-filed');
+    if (kpiFiled) kpiFiled.textContent = filedCount;
+  }
+
+  function getAllMasterCompanies() {
+    const data = state.master.data;
+    if (!data) return [];
+
+    const list = [];
+
+    // 1. Monthly clients
+    (data.clients || []).forEach((c, idx) => {
+      list.push({
+        id: c.id || `c${idx + 1}`,
+        sno: c.sno || idx + 1,
+        name: c.name || 'Untitled Company',
+        scheme: 'monthly',
+        schemeLabel: 'Monthly',
+        schemeSub: 'Regular 3B',
+        user: c.user || '—',
+        gst: c.gst || '—',
+        rent: c.defaultRent || 'Rent',
+        rentAmount: c.rentAmount || c.suggestedRentAmount || '',
+        remarks: c.remarks || '',
+        raw: c
+      });
+    });
+
+    // 2. QRMP clients
+    (data.qrmpClients || []).forEach((q, idx) => {
+      list.push({
+        id: q.id || `q${idx + 1}`,
+        sno: q.sno || idx + 1,
+        name: q.name || 'Untitled Company',
+        scheme: 'qrmp',
+        schemeLabel: 'QRMP',
+        schemeSub: 'Quarterly',
+        user: q.user || '—',
+        gst: q.gst || '—',
+        rent: q.defaultRent || q.rent || 'Rent',
+        rentAmount: q.rentAmount || '',
+        remarks: q.remarks || '',
+        raw: q
+      });
+    });
+
+    // 3. Composition clients
+    (data.compositionClients || []).forEach((cmp, idx) => {
+      list.push({
+        id: cmp.id || `cmp${idx + 1}`,
+        sno: cmp.sno || idx + 1,
+        name: cmp.name || 'Untitled Company',
+        scheme: 'composition',
+        schemeLabel: 'Composition',
+        schemeSub: 'CMP-08',
+        user: cmp.user || '—',
+        gst: cmp.gst || '—',
+        rent: cmp.defaultRent || cmp.rent || 'Rent',
+        rentAmount: cmp.rentAmount || '',
+        remarks: cmp.remarks || '',
+        raw: cmp
+      });
+    });
+
+    return list;
+  }
+
+  function getCompanyComplianceInfo(company) {
+    const data = state.master.data;
+    if (!data) return { totalPeriods: 0, filledCount: 0, filledList: [], hasFiled: false, latestDate: '', totalTax: 0 };
+
+    let totalPeriods = 0;
+    let filledCount = 0;
+    const filledList = [];
+    let latestDate = '';
+    let totalTax = 0;
+
+    if (company.scheme === 'monthly') {
+      const months = data.months || [];
+      totalPeriods = months.length;
+      months.forEach(m => {
+        const f = data.filings && data.filings[m.name] ? data.filings[m.name][company.id] : null;
+        if (f) {
+          const isFiled = (f.gstr1 === 'Filed' || f.gstr3b === 'Filed' || Boolean(f.gstr1Date) || Boolean(f.gstr3bDate) || (f.taxableAmount && Number(f.taxableAmount) > 0));
+          if (isFiled) {
+            filledCount++;
+            filledList.push(m.name);
+            const candDate = f.gstr3bDate || f.gstr1Date || '';
+            if (candDate && (!latestDate || candDate > latestDate)) latestDate = candDate;
+            if (f.taxableAmount) totalTax += (Number(f.taxableAmount) || 0);
+          }
+        }
+      });
+    } else if (company.scheme === 'qrmp') {
+      const quarters = data.qrmpQuarters || [];
+      totalPeriods = quarters.length;
+      quarters.forEach(q => {
+        const f = data.qrmpFilings && data.qrmpFilings[q.name] ? data.qrmpFilings[q.name][company.id] : null;
+        if (f) {
+          const isFiled = (f.m1Gstr1 === 'Filed' || f.m2Gstr1 === 'Filed' || f.m3Gstr1 === 'Filed' || f.gstr3b === 'Filed' || Boolean(f.gstr3bDate) || Boolean(f.m1Gstr1Date) || Boolean(f.m2Gstr1Date) || Boolean(f.m3Gstr1Date) || (f.taxableAmount && Number(f.taxableAmount) > 0));
+          if (isFiled) {
+            filledCount++;
+            filledList.push(q.name);
+            const candDate = f.gstr3bDate || f.m3Gstr1Date || f.m2Gstr1Date || f.m1Gstr1Date || '';
+            if (candDate && (!latestDate || candDate > latestDate)) latestDate = candDate;
+            if (f.taxableAmount) totalTax += (Number(f.taxableAmount) || 0);
+          }
+        }
+      });
+    } else if (company.scheme === 'composition') {
+      const quarters = data.compositionQuarters || [];
+      totalPeriods = quarters.length;
+      quarters.forEach(q => {
+        const f = data.compositionFilings && data.compositionFilings[q.name] ? data.compositionFilings[q.name][company.id] : null;
+        if (f) {
+          const isFiled = (f.cmp08 === 'Filed' || f.gstr4 === 'Filed' || Boolean(f.cmp08Date) || Boolean(f.gstr4Date) || Boolean(f.taxAmount) || Boolean(f.taxableTurnover));
+          if (isFiled) {
+            filledCount++;
+            filledList.push(q.name);
+            const candDate = f.cmp08Date || f.gstr4Date || '';
+            if (candDate && (!latestDate || candDate > latestDate)) latestDate = candDate;
+            if (f.taxAmount) totalTax += (Number(f.taxAmount) || 0);
+          }
+        }
+      });
+    }
+
+    return {
+      totalPeriods,
+      filledCount,
+      filledList,
+      hasFiled: filledCount > 0,
+      latestDate,
+      totalTax
+    };
+  }
+
+  function renderMasterView() {
+    loadMasterData(false);
+    updateMasterKpis();
+
+    const allCompanies = getAllMasterCompanies();
+    const query = state.master.searchQuery.trim().toLowerCase();
+    const schemeFilter = state.master.activeSchemeFilter;
+    const statusFilter = state.master.statusFilter;
+    const premisesFilter = state.master.premisesFilter;
+
+    // Filter list
+    const filtered = allCompanies.filter(c => {
+      // Scheme filter
+      if (schemeFilter !== 'all' && c.scheme !== schemeFilter) return false;
+
+      // Status filter
+      const compInfo = getCompanyComplianceInfo(c);
+      if (statusFilter === 'has_filed' && !compInfo.hasFiled) return false;
+      if (statusFilter === 'pending_only' && compInfo.hasFiled) return false;
+
+      // Premises filter
+      if (premisesFilter === 'rent') {
+        const rLower = (c.rent || '').toLowerCase();
+        if (!rLower.includes('rent') && !c.rentAmount) return false;
+      } else if (premisesFilter === 'own') {
+        const rLower = (c.rent || '').toLowerCase();
+        if (rLower.includes('rent') && c.rentAmount) return false;
+      }
+
+      // Search query
+      if (query) {
+        const matchName = (c.name || '').toLowerCase().includes(query);
+        const matchUser = (c.user || '').toLowerCase().includes(query);
+        const matchGst = (c.gst || '').toLowerCase().includes(query);
+        const matchRem = (c.remarks || '').toLowerCase().includes(query);
+        const matchRent = (c.rent || '').toLowerCase().includes(query);
+        if (!matchName && !matchUser && !matchGst && !matchRem && !matchRent) return false;
+      }
+
+      return true;
+    });
+
+    // Update Counts & Labels
+    const showingCountEl = document.getElementById('master-showing-count');
+    if (showingCountEl) showingCountEl.textContent = filtered.length;
+
+    const totalCountEl = document.getElementById('master-total-count');
+    if (totalCountEl) totalCountEl.textContent = allCompanies.length;
+
+    const statusDescEl = document.getElementById('master-filter-status-desc');
+    if (statusDescEl) {
+      const parts = [];
+      if (schemeFilter !== 'all') parts.push(`Scheme: ${schemeFilter.toUpperCase()}`);
+      if (statusFilter !== 'all') parts.push(`Status: ${statusFilter}`);
+      if (query) parts.push(`Search: "${query}"`);
+      statusDescEl.textContent = parts.length > 0 ? `(${parts.join(', ')})` : '';
+    }
+
+    const tbody = document.getElementById('master-table-body');
+    const emptyState = document.getElementById('master-empty-state');
+
+    if (!tbody) return;
+
+    if (filtered.length === 0) {
+      tbody.innerHTML = '';
+      if (emptyState) emptyState.classList.remove('hidden');
+      return;
+    }
+
+    if (emptyState) emptyState.classList.add('hidden');
+
+    // Build Table Rows
+    const rowsHtml = filtered.map((c, index) => {
+      const compInfo = getCompanyComplianceInfo(c);
+
+      // Scheme badge styling
+      let schemeBadge = '';
+      if (c.scheme === 'monthly') {
+        schemeBadge = `<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
+          <span>📅</span> <span>Monthly 3B</span>
+        </span>`;
+      } else if (c.scheme === 'qrmp') {
+        schemeBadge = `<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-amber-50 text-amber-700 border border-amber-200">
+          <span>📊</span> <span>QRMP</span>
+        </span>`;
+      } else {
+        schemeBadge = `<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-fuchsia-50 text-fuchsia-700 border border-fuchsia-200">
+          <span>🏷️</span> <span>Composition</span>
+        </span>`;
+      }
+
+      // Rent badge
+      let rentBadge = '';
+      const rLower = (c.rent || '').toLowerCase();
+      if (rLower.includes('own')) {
+        rentBadge = `<span class="inline-flex items-center gap-1 text-[11px] text-emerald-700 font-semibold bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200">
+          <span>🏠</span> <span>Own Premises</span>
+        </span>`;
+      } else if (rLower.includes('concent') || rLower.includes('consent') || rLower.includes('noc')) {
+        rentBadge = `<span class="inline-flex items-center gap-1 text-[11px] text-teal-700 font-semibold bg-teal-50 px-2 py-0.5 rounded-md border border-teal-200">
+          <span>📄</span> <span>Consent / NOC</span>
+        </span>`;
+      } else if (c.rentAmount) {
+        rentBadge = `<span class="inline-flex items-center gap-1 text-[11px] text-amber-800 font-bold bg-amber-50 px-2 py-0.5 rounded-md border border-amber-200">
+          <span>🏢</span> <span>Rent: ₹${Number(c.rentAmount).toLocaleString('en-IN')}</span>
+        </span>`;
+      } else {
+        rentBadge = `<span class="text-[11px] text-slate-500 font-medium">Rent</span>`;
+      }
+
+      // Compliance summary badge
+      let complianceBadge = '';
+      if (compInfo.hasFiled) {
+        const previewMonths = compInfo.filledList.slice(0, 2).join(', ') + (compInfo.filledList.length > 2 ? ` +${compInfo.filledList.length - 2}` : '');
+        complianceBadge = `<div class="flex flex-col items-center">
+          <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
+            <span>✓</span> <span>${compInfo.filledCount}/${compInfo.totalPeriods} Filed</span>
+          </span>
+          <span class="text-[10px] text-emerald-600 font-medium mt-0.5" title="${compInfo.filledList.join(', ')}">${previewMonths}</span>
+        </div>`;
+      } else {
+        complianceBadge = `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-slate-100 text-slate-600">
+          <span>⏳</span> <span>Pending (${compInfo.totalPeriods})</span>
+        </span>`;
+      }
+
+      return `
+        <tr onclick="app.openMasterCompanyDetail('${c.id}', '${c.scheme}')" class="hover:bg-purple-50/40 cursor-pointer transition group">
+          <td class="py-3 px-4 text-center font-mono text-[11px] text-slate-400 group-hover:text-purple-600">${index + 1}</td>
+          <td class="py-3 px-4">${schemeBadge}</td>
+          <td class="py-3 px-4">
+            <div class="font-bold text-slate-900 group-hover:text-purple-700 transition flex items-center gap-1.5">
+              <span>${escapeHtml(c.name)}</span>
+            </div>
+            ${c.remarks ? `<div class="text-[11px] text-slate-400 line-clamp-1 mt-0.5">${escapeHtml(c.remarks)}</div>` : ''}
+          </td>
+          <td class="py-3 px-4 font-mono text-slate-700 font-medium">
+            <div class="flex items-center gap-1">
+              <span>${escapeHtml(c.user)}</span>
+              ${c.user && c.user !== '—' ? `<button type="button" onclick="event.stopPropagation(); app.copyMasterText('${escapeHtml(c.user)}', 'User ID copied')" class="opacity-0 group-hover:opacity-100 text-slate-400 hover:text-slate-600 transition" title="Copy User ID">📋</button>` : ''}
+            </div>
+          </td>
+          <td class="py-3 px-4 font-mono text-slate-800 font-semibold">
+            <div class="flex items-center gap-1">
+              <span>${escapeHtml(c.gst)}</span>
+              ${c.gst && c.gst !== '—' ? `<button type="button" onclick="event.stopPropagation(); app.copyMasterText('${escapeHtml(c.gst)}', 'GSTIN copied')" class="opacity-0 group-hover:opacity-100 text-slate-400 hover:text-slate-600 transition" title="Copy GSTIN">📋</button>` : ''}
+            </div>
+          </td>
+          <td class="py-3 px-4">${rentBadge}</td>
+          <td class="py-3 px-4 text-center">${complianceBadge}</td>
+          <td class="py-3 px-4 text-right">
+            <button 
+              type="button" 
+              onclick="event.stopPropagation(); app.openMasterCompanyDetail('${c.id}', '${c.scheme}')" 
+              class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-purple-50 hover:bg-purple-600 text-purple-700 hover:text-white border border-purple-200 hover:border-transparent transition shadow-2xs inline-flex items-center gap-1"
+            >
+              <span>View History</span>
+              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg>
+            </button>
+          </td>
+        </tr>
+      `;
+    }).join('');
+
+    tbody.innerHTML = rowsHtml;
+  }
+
+  function setMasterSchemeFilter(scheme) {
+    state.master.activeSchemeFilter = scheme;
+
+    // Update active tab buttons visual state
+    ['all', 'monthly', 'qrmp', 'composition'].forEach(s => {
+      const btn = document.getElementById(`master-scheme-pill-${s}`);
+      if (!btn) return;
+      if (s === scheme) {
+        btn.className = 'px-3.5 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 bg-slate-900 text-white shadow-sm';
+      } else {
+        btn.className = 'px-3.5 py-2 rounded-xl text-xs font-medium transition flex items-center gap-1.5 bg-slate-100 text-slate-700 hover:bg-purple-50 hover:text-purple-700';
+      }
+    });
+
+    renderMasterView();
+  }
+
+  function setMasterStatusFilter(status) {
+    state.master.statusFilter = status;
+    renderMasterView();
+  }
+
+  function setMasterPremisesFilter(filter) {
+    state.master.premisesFilter = filter;
+    renderMasterView();
+  }
+
+  function onMasterSearch(val) {
+    state.master.searchQuery = (val || '').trim().toLowerCase();
+    const clearBtn = document.getElementById('masterSearchClear');
+    if (clearBtn) {
+      clearBtn.classList.toggle('hidden', !state.master.searchQuery);
+    }
+    renderMasterView();
+  }
+
+  function clearMasterSearch() {
+    const input = document.getElementById('masterSearchInput');
+    if (input) input.value = '';
+    onMasterSearch('');
+  }
+
+  function resetMasterFilters() {
+    state.master.activeSchemeFilter = 'all';
+    state.master.statusFilter = 'all';
+    state.master.premisesFilter = 'all';
+    state.master.searchQuery = '';
+
+    const input = document.getElementById('masterSearchInput');
+    if (input) input.value = '';
+    const statusSelect = document.getElementById('masterStatusFilter');
+    if (statusSelect) statusSelect.value = 'all';
+    const premisesSelect = document.getElementById('masterPremisesFilter');
+    if (premisesSelect) premisesSelect.value = 'all';
+
+    setMasterSchemeFilter('all');
+  }
+
+  function openMasterCompanyDetail(clientId, scheme) {
+    const data = state.master.data;
+    if (!data) return;
+
+    let company = null;
+    if (scheme === 'monthly') {
+      company = (data.clients || []).find(c => c.id === clientId);
+    } else if (scheme === 'qrmp') {
+      company = (data.qrmpClients || []).find(q => q.id === clientId);
+    } else if (scheme === 'composition') {
+      company = (data.compositionClients || []).find(cmp => cmp.id === clientId);
+    }
+
+    if (!company) {
+      showToast('Company record not found');
+      return;
+    }
+
+    state.master.selectedCompany = { id: clientId, scheme, company };
+    // Default to 'filled_only' as requested by user ("if we click on a specific company filled months GSTR1,GSTR-3b dates and tax should be there")
+    state.master.selectedPeriodFilter = 'filled_only';
+
+    // Populate Modal Header Info
+    const nameEl = document.getElementById('modal-company-name');
+    if (nameEl) nameEl.textContent = company.name || 'Untitled Company';
+
+    const idBadge = document.getElementById('modal-company-id-badge');
+    if (idBadge) idBadge.textContent = `ID: ${company.id}`;
+
+    const schemeBadge = document.getElementById('modal-company-scheme-badge');
+    if (schemeBadge) {
+      if (scheme === 'monthly') {
+        schemeBadge.className = 'px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase tracking-wider bg-blue-600 text-white';
+        schemeBadge.textContent = 'Monthly • Regular 3B';
+      } else if (scheme === 'qrmp') {
+        schemeBadge.className = 'px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase tracking-wider bg-amber-600 text-white';
+        schemeBadge.textContent = 'QRMP • Quarterly Return';
+      } else {
+        schemeBadge.className = 'px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase tracking-wider bg-fuchsia-600 text-white';
+        schemeBadge.textContent = 'Composition • CMP-08';
+      }
+    }
+
+    const gstinEl = document.getElementById('modal-company-gstin');
+    if (gstinEl) gstinEl.textContent = company.gst || '—';
+
+    const userEl = document.getElementById('modal-company-user');
+    if (userEl) userEl.textContent = company.user || '—';
+
+    const rentEl = document.getElementById('modal-company-rent');
+    if (rentEl) {
+      const rLower = (company.defaultRent || company.rent || '').toLowerCase();
+      if (rLower.includes('own')) {
+        rentEl.textContent = 'Own Premises';
+        rentEl.className = 'font-semibold text-emerald-300';
+      } else if (company.rentAmount || company.suggestedRentAmount) {
+        const amt = company.rentAmount || company.suggestedRentAmount;
+        rentEl.textContent = `Rent: ₹${Number(amt).toLocaleString('en-IN')}`;
+        rentEl.className = 'font-bold text-amber-300';
+      } else {
+        rentEl.textContent = company.defaultRent || company.rent || 'Rent';
+        rentEl.className = 'font-medium text-slate-300';
+      }
+    }
+
+    // Explanatory Banner text
+    const infoText = document.getElementById('modal-scheme-info-text');
+    if (infoText) {
+      if (scheme === 'monthly') {
+        infoText.textContent = 'Monthly Return Tracker: Displays GSTR-1, GSTR-3B filing dates, ARNs, and taxable/rent compliance.';
+      } else if (scheme === 'qrmp') {
+        infoText.textContent = 'QRMP Quarterly Tracker: Displays M1 & M2 IFF, M3 GSTR-1, and Quarterly GSTR-3B filing dates with tax amounts.';
+      } else {
+        infoText.textContent = 'Composition Scheme Tracker: Displays CMP-08 quarterly payment dates, GSTR-4 annual return, turnover, and 1% tax.';
+      }
+    }
+
+    // Compute stats
+    const compUnified = { id: clientId, scheme, rent: company.defaultRent || company.rent, rentAmount: company.rentAmount };
+    const compInfo = getCompanyComplianceInfo(compUnified);
+
+    const statFiledEl = document.getElementById('modal-company-stat-filed');
+    if (statFiledEl) {
+      statFiledEl.textContent = `${compInfo.filledCount} of ${compInfo.totalPeriods} ${scheme === 'monthly' ? 'Months' : 'Quarters'}`;
+    }
+
+    const statTaxEl = document.getElementById('modal-company-stat-tax');
+    if (statTaxEl) {
+      statTaxEl.textContent = compInfo.totalTax > 0 ? `₹ ${compInfo.totalTax.toLocaleString('en-IN')}` : '₹ 0 (Nil / Not recorded)';
+    }
+
+    const statDateEl = document.getElementById('modal-company-stat-date');
+    if (statDateEl) {
+      statDateEl.textContent = compInfo.latestDate ? formatDate(compInfo.latestDate) : 'No filing date recorded';
+    }
+
+    // Toggle filter pills visual state
+    updateMasterPeriodFilterPills();
+
+    // Render periods
+    renderMasterCompanyPeriods();
+
+    // Open modal
+    openModal('masterCompanyDetailModal');
+  }
+
+  function updateMasterPeriodFilterPills() {
+    const isFilledOnly = state.master.selectedPeriodFilter === 'filled_only';
+    const btnFilled = document.getElementById('modal-period-filter-filled');
+    const btnAll = document.getElementById('modal-period-filter-all');
+
+    if (btnFilled && btnAll) {
+      if (isFilledOnly) {
+        btnFilled.className = 'px-3 py-1 rounded-lg transition bg-white text-slate-900 shadow-sm font-bold';
+        btnAll.className = 'px-3 py-1 rounded-lg transition text-slate-600 hover:text-slate-900 font-medium';
+      } else {
+        btnAll.className = 'px-3 py-1 rounded-lg transition bg-white text-slate-900 shadow-sm font-bold';
+        btnFilled.className = 'px-3 py-1 rounded-lg transition text-slate-600 hover:text-slate-900 font-medium';
+      }
+    }
+  }
+
+  function setMasterPeriodFilter(filterType) {
+    state.master.selectedPeriodFilter = filterType;
+    updateMasterPeriodFilterPills();
+    renderMasterCompanyPeriods();
+  }
+
+  function renderMasterCompanyPeriods() {
+    const sel = state.master.selectedCompany;
+    if (!sel) return;
+
+    const { id: clientId, scheme, company } = sel;
+    const data = state.master.data;
+    if (!data) return;
+
+    const container = document.getElementById('modal-filings-container');
+    const emptyState = document.getElementById('modal-filings-empty');
+    if (!container) return;
+
+    const isFilledOnly = state.master.selectedPeriodFilter === 'filled_only';
+    let periodsRendered = 0;
+    let html = '';
+
+    // A. MONTHLY SCHEME
+    if (scheme === 'monthly') {
+      const months = data.months || [];
+      const cardsHtml = months.map(m => {
+        const filing = (data.filings && data.filings[m.name]) ? data.filings[m.name][clientId] : null;
+        const g1 = filing?.gstr1 || 'Pending';
+        const g1Date = filing?.gstr1Date || '';
+        const g1Arn = filing?.gstr1Arn || '';
+        const g3b = filing?.gstr3b || 'Pending';
+        const g3bDate = filing?.gstr3bDate || '';
+        const g3bArn = filing?.gstr3bArn || '';
+        const taxableAmt = filing?.taxableAmount || '';
+        const rentAmt = filing?.rentAmount || company.rentAmount || '';
+        const remarks = filing?.remarks || '';
+
+        const isFilled = (g1 === 'Filed' || g3b === 'Filed' || Boolean(g1Date) || Boolean(g3bDate) || (taxableAmt && Number(taxableAmt) > 0));
+
+        if (isFilledOnly && !isFilled) return '';
+
+        periodsRendered++;
+
+        // Status badges
+        const g1Badge = g1 === 'Filed'
+          ? `<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800 border border-emerald-200"><span>✓</span><span>Filed</span></span>`
+          : `<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium bg-amber-100 text-amber-800 border border-amber-200"><span>⏳</span><span>Pending</span></span>`;
+
+        const g3bBadge = g3b === 'Filed'
+          ? `<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800 border border-emerald-200"><span>✓</span><span>Filed</span></span>`
+          : `<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium bg-amber-100 text-amber-800 border border-amber-200"><span>⏳</span><span>Pending</span></span>`;
+
+        const cardBorder = isFilled ? 'border-emerald-300 ring-1 ring-emerald-200/50 bg-white' : 'border-slate-200 bg-slate-50/50';
+
+        return `
+          <div class="rounded-2xl border ${cardBorder} p-4 sm:p-5 shadow-xs transition hover:shadow-sm">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 border-b border-slate-100 pb-3">
+              <div class="flex items-center gap-2.5">
+                <span class="w-8 h-8 rounded-xl bg-blue-100 text-blue-800 flex items-center justify-center font-bold text-xs">📅</span>
+                <div>
+                  <h3 class="text-sm font-bold text-slate-900">${escapeHtml(m.title || m.name)}</h3>
+                  <div class="flex items-center gap-2 text-[11px] text-slate-500 mt-0.5">
+                    <span>Due: G1 (${m.g1Due || '11th'}) • 3B (${m.g3bDue || '20th'})</span>
+                  </div>
+                </div>
+              </div>
+
+              <div class="flex items-center gap-2">
+                ${isFilled 
+                  ? `<span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">✓ Completed Return</span>` 
+                  : `<span class="px-2 py-0.5 rounded-full text-[11px] font-medium bg-slate-100 text-slate-600">Pending</span>`
+                }
+                <button 
+                  type="button" 
+                  onclick="app.openMasterEditFiling('${clientId}', 'monthly', '${escapeHtml(m.name)}')" 
+                  class="px-3 py-1 bg-blue-50 hover:bg-blue-600 text-blue-700 hover:text-white rounded-lg text-xs font-semibold border border-blue-200 hover:border-transparent transition flex items-center gap-1"
+                >
+                  <span>✏️ Edit Dates & Tax</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- Filing Details Grid -->
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-3.5 mt-3.5">
+              <!-- GSTR-1 Block -->
+              <div class="bg-slate-50/80 rounded-xl p-3 border border-slate-200/70">
+                <div class="flex items-center justify-between">
+                  <span class="text-xs font-bold text-slate-700 flex items-center gap-1">
+                    <span>📄</span> <span>GSTR-1</span>
+                  </span>
+                  ${g1Badge}
+                </div>
+                <div class="mt-2.5 space-y-1 text-xs">
+                  <div class="flex items-center justify-between">
+                    <span class="text-slate-500">Filing Date:</span>
+                    <span class="font-bold ${g1Date ? 'text-slate-900 bg-white px-1.5 py-0.5 rounded border border-slate-200' : 'text-slate-400'}">${g1Date ? formatDate(g1Date) : 'Not recorded'}</span>
+                  </div>
+                  <div class="flex items-center justify-between text-[11px]">
+                    <span class="text-slate-500">ARN:</span>
+                    <span class="font-mono ${g1Arn ? 'text-slate-800 font-semibold' : 'text-slate-400'}">${g1Arn || '—'}</span>
+                  </div>
+                </div>
+              </div>
+
+              <!-- GSTR-3B Block -->
+              <div class="bg-slate-50/80 rounded-xl p-3 border border-slate-200/70">
+                <div class="flex items-center justify-between">
+                  <span class="text-xs font-bold text-slate-700 flex items-center gap-1">
+                    <span>📋</span> <span>GSTR-3B</span>
+                  </span>
+                  ${g3bBadge}
+                </div>
+                <div class="mt-2.5 space-y-1 text-xs">
+                  <div class="flex items-center justify-between">
+                    <span class="text-slate-500">Filing Date:</span>
+                    <span class="font-bold ${g3bDate ? 'text-slate-900 bg-white px-1.5 py-0.5 rounded border border-slate-200' : 'text-slate-400'}">${g3bDate ? formatDate(g3bDate) : 'Not recorded'}</span>
+                  </div>
+                  <div class="flex items-center justify-between text-[11px]">
+                    <span class="text-slate-500">ARN:</span>
+                    <span class="font-mono ${g3bArn ? 'text-slate-800 font-semibold' : 'text-slate-400'}">${g3bArn || '—'}</span>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Tax & Rent Block -->
+              <div class="bg-slate-50/80 rounded-xl p-3 border border-slate-200/70 flex flex-col justify-between">
+                <div>
+                  <div class="flex items-center justify-between">
+                    <span class="text-xs font-bold text-slate-700 flex items-center gap-1">
+                      <span>💰</span> <span>Tax & Turnover</span>
+                    </span>
+                    <span class="text-[10px] text-slate-400">Regular 3B</span>
+                  </div>
+                  <div class="mt-2 space-y-1 text-xs">
+                    <div class="flex items-center justify-between">
+                      <span class="text-slate-500">Taxable Turnover:</span>
+                      <span class="font-bold text-indigo-700">${taxableAmt ? `₹ ${Number(taxableAmt).toLocaleString('en-IN')}` : 'Nil / Exempt'}</span>
+                    </div>
+                    ${rentAmt ? `
+                      <div class="flex items-center justify-between text-[11px]">
+                        <span class="text-slate-500">Premises Rent:</span>
+                        <span class="font-semibold text-amber-700">₹ ${Number(rentAmt).toLocaleString('en-IN')}</span>
+                      </div>
+                    ` : ''}
+                  </div>
+                </div>
+                ${remarks ? `<div class="text-[11px] text-slate-400 mt-2 line-clamp-1 italic">Note: ${escapeHtml(remarks)}</div>` : ''}
+              </div>
+            </div>
+          </div>
+        `;
+      }).join('');
+
+      html = cardsHtml;
+    }
+
+    // B. QRMP SCHEME
+    else if (scheme === 'qrmp') {
+      const quarters = data.qrmpQuarters || [];
+      const cardsHtml = quarters.map(q => {
+        const filing = (data.qrmpFilings && data.qrmpFilings[q.name]) ? data.qrmpFilings[q.name][clientId] : null;
+        const m1 = filing?.m1Gstr1 || 'Pending';
+        const m1Date = filing?.m1Gstr1Date || '';
+        const m1Arn = filing?.m1Gstr1Arn || '';
+        const m2 = filing?.m2Gstr1 || 'Pending';
+        const m2Date = filing?.m2Gstr1Date || '';
+        const m2Arn = filing?.m2Gstr1Arn || '';
+        const m3 = filing?.m3Gstr1 || 'Pending';
+        const m3Date = filing?.m3Gstr1Date || '';
+        const m3Arn = filing?.m3Gstr1Arn || '';
+        const g3b = filing?.gstr3b || 'Pending';
+        const g3bDate = filing?.gstr3bDate || '';
+        const g3bArn = filing?.gstr3bArn || '';
+        const taxableAmt = filing?.taxableAmount || '';
+        const remarks = filing?.remarks || '';
+
+        const isFilled = (m1 === 'Filed' || m2 === 'Filed' || m3 === 'Filed' || g3b === 'Filed' || Boolean(g3bDate) || Boolean(m1Date) || Boolean(m2Date) || Boolean(m3Date) || (taxableAmt && Number(taxableAmt) > 0));
+
+        if (isFilledOnly && !isFilled) return '';
+
+        periodsRendered++;
+
+        const cardBorder = isFilled ? 'border-amber-300 ring-1 ring-amber-200/50 bg-white' : 'border-slate-200 bg-slate-50/50';
+
+        return `
+          <div class="rounded-2xl border ${cardBorder} p-4 sm:p-5 shadow-xs transition hover:shadow-sm">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 border-b border-slate-100 pb-3">
+              <div class="flex items-center gap-2.5">
+                <span class="w-8 h-8 rounded-xl bg-amber-100 text-amber-800 flex items-center justify-center font-bold text-xs">📊</span>
+                <div>
+                  <h3 class="text-sm font-bold text-slate-900">${escapeHtml(q.title || q.name)}</h3>
+                  <div class="flex items-center gap-2 text-[11px] text-slate-500 mt-0.5">
+                    <span>Due Dates: M1 (${q.m1Due || '13th'}), M2 (${q.m2Due || '13th'}), M3 (${q.m3Due || '13th'}), 3B (${q.g3bDue || '22nd'})</span>
+                  </div>
+                </div>
+              </div>
+
+              <div class="flex items-center gap-2">
+                ${isFilled 
+                  ? `<span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-50 text-amber-800 border border-amber-200">✓ QRMP Filed</span>` 
+                  : `<span class="px-2 py-0.5 rounded-full text-[11px] font-medium bg-slate-100 text-slate-600">Pending</span>`
+                }
+                <button 
+                  type="button" 
+                  onclick="app.openMasterEditFiling('${clientId}', 'qrmp', '${escapeHtml(q.name)}')" 
+                  class="px-3 py-1 bg-amber-50 hover:bg-amber-600 text-amber-800 hover:text-white rounded-lg text-xs font-semibold border border-amber-200 hover:border-transparent transition flex items-center gap-1"
+                >
+                  <span>✏️ Edit Dates & Tax</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- QRMP 4-Stage Filing Grid -->
+            <div class="grid grid-cols-2 md:grid-cols-4 gap-3 mt-3.5">
+              <!-- M1 IFF -->
+              <div class="bg-slate-50/80 rounded-xl p-2.5 border border-slate-200/70 text-xs">
+                <div class="flex items-center justify-between">
+                  <span class="font-bold text-slate-700">M1 IFF (${q.m1 || 'M1'})</span>
+                  <span class="px-1.5 py-0.2 rounded text-[10px] font-bold ${m1 === 'Filed' ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-600'}">${m1}</span>
+                </div>
+                <div class="mt-2 text-[11px] space-y-0.5">
+                  <div class="text-slate-500">Date: <span class="font-semibold text-slate-800">${m1Date ? formatDate(m1Date) : '—'}</span></div>
+                  <div class="text-slate-400 font-mono text-[10px] truncate">ARN: ${m1Arn || '—'}</div>
+                </div>
+              </div>
+
+              <!-- M2 IFF -->
+              <div class="bg-slate-50/80 rounded-xl p-2.5 border border-slate-200/70 text-xs">
+                <div class="flex items-center justify-between">
+                  <span class="font-bold text-slate-700">M2 IFF (${q.m2 || 'M2'})</span>
+                  <span class="px-1.5 py-0.2 rounded text-[10px] font-bold ${m2 === 'Filed' ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-600'}">${m2}</span>
+                </div>
+                <div class="mt-2 text-[11px] space-y-0.5">
+                  <div class="text-slate-500">Date: <span class="font-semibold text-slate-800">${m2Date ? formatDate(m2Date) : '—'}</span></div>
+                  <div class="text-slate-400 font-mono text-[10px] truncate">ARN: ${m2Arn || '—'}</div>
+                </div>
+              </div>
+
+              <!-- M3 GSTR-1 -->
+              <div class="bg-slate-50/80 rounded-xl p-2.5 border border-slate-200/70 text-xs">
+                <div class="flex items-center justify-between">
+                  <span class="font-bold text-slate-700">M3 GSTR-1 (${q.m3 || 'M3'})</span>
+                  <span class="px-1.5 py-0.2 rounded text-[10px] font-bold ${m3 === 'Filed' ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-600'}">${m3}</span>
+                </div>
+                <div class="mt-2 text-[11px] space-y-0.5">
+                  <div class="text-slate-500">Date: <span class="font-semibold text-slate-800">${m3Date ? formatDate(m3Date) : '—'}</span></div>
+                  <div class="text-slate-400 font-mono text-[10px] truncate">ARN: ${m3Arn || '—'}</div>
+                </div>
+              </div>
+
+              <!-- Quarterly GSTR-3B -->
+              <div class="bg-slate-50/80 rounded-xl p-2.5 border border-slate-200/70 text-xs">
+                <div class="flex items-center justify-between">
+                  <span class="font-bold text-slate-700">Quarterly 3B</span>
+                  <span class="px-1.5 py-0.2 rounded text-[10px] font-bold ${g3b === 'Filed' ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-600'}">${g3b}</span>
+                </div>
+                <div class="mt-2 text-[11px] space-y-0.5">
+                  <div class="text-slate-500">Date: <span class="font-semibold text-slate-800">${g3bDate ? formatDate(g3bDate) : '—'}</span></div>
+                  <div class="text-slate-400 font-mono text-[10px] truncate">ARN: ${g3bArn || '—'}</div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Tax Summary Row -->
+            <div class="mt-3 pt-2 border-t border-slate-100 flex items-center justify-between text-xs text-slate-600">
+              <div class="flex items-center gap-3">
+                <span>Tax Amount / Turnover: <strong class="text-indigo-700 font-bold">${taxableAmt ? `₹ ${Number(taxableAmt).toLocaleString('en-IN')}` : 'Nil'}</strong></span>
+                ${remarks ? `<span class="text-slate-400">• Note: ${escapeHtml(remarks)}</span>` : ''}
+              </div>
+            </div>
+          </div>
+        `;
+      }).join('');
+
+      html = cardsHtml;
+    }
+
+    // C. COMPOSITION SCHEME
+    else if (scheme === 'composition') {
+      const quarters = data.compositionQuarters || [];
+      const cardsHtml = quarters.map(q => {
+        const filing = (data.compositionFilings && data.compositionFilings[q.name]) ? data.compositionFilings[q.name][clientId] : null;
+        const cmp08 = filing?.cmp08 || 'Pending';
+        const cmp08Date = filing?.cmp08Date || '';
+        const cmp08Arn = filing?.cmp08Arn || '';
+        const gstr4 = filing?.gstr4 || 'Pending';
+        const gstr4Date = filing?.gstr4Date || '';
+        const gstr4Arn = filing?.gstr4Arn || '';
+        const turnover = filing?.taxableTurnover || '';
+        const taxRate = filing?.taxRate || '1%';
+        const taxAmt = filing?.taxAmount || '';
+        const remarks = filing?.remarks || '';
+
+        const isFilled = (cmp08 === 'Filed' || gstr4 === 'Filed' || Boolean(cmp08Date) || Boolean(gstr4Date) || Boolean(taxAmt) || Boolean(turnover));
+
+        if (isFilledOnly && !isFilled) return '';
+
+        periodsRendered++;
+
+        const cardBorder = isFilled ? 'border-fuchsia-300 ring-1 ring-fuchsia-200/50 bg-white' : 'border-slate-200 bg-slate-50/50';
+
+        return `
+          <div class="rounded-2xl border ${cardBorder} p-4 sm:p-5 shadow-xs transition hover:shadow-sm">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 border-b border-slate-100 pb-3">
+              <div class="flex items-center gap-2.5">
+                <span class="w-8 h-8 rounded-xl bg-fuchsia-100 text-fuchsia-800 flex items-center justify-center font-bold text-xs">🏷️</span>
+                <div>
+                  <h3 class="text-sm font-bold text-slate-900">${escapeHtml(q.title || q.name)}</h3>
+                  <div class="flex items-center gap-2 text-[11px] text-slate-500 mt-0.5">
+                    <span>CMP-08 Due: ${q.cmp08Due || '18th of next month'} • GSTR-4 Due: ${q.gstr4Due || '30-Apr-2027'}</span>
+                  </div>
+                </div>
+              </div>
+
+              <div class="flex items-center gap-2">
+                ${isFilled 
+                  ? `<span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-fuchsia-50 text-fuchsia-800 border border-fuchsia-200">✓ CMP-08 Filed</span>` 
+                  : `<span class="px-2 py-0.5 rounded-full text-[11px] font-medium bg-slate-100 text-slate-600">Pending</span>`
+                }
+                <button 
+                  type="button" 
+                  onclick="app.openMasterEditFiling('${clientId}', 'composition', '${escapeHtml(q.name)}')" 
+                  class="px-3 py-1 bg-fuchsia-50 hover:bg-fuchsia-600 text-fuchsia-800 hover:text-white rounded-lg text-xs font-semibold border border-fuchsia-200 hover:border-transparent transition flex items-center gap-1"
+                >
+                  <span>✏️ Edit Dates & Tax</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- Composition CMP-08 & GSTR-4 Grid -->
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-3.5 mt-3.5">
+              <!-- CMP-08 Block -->
+              <div class="bg-slate-50/80 rounded-xl p-3 border border-slate-200/70">
+                <div class="flex items-center justify-between">
+                  <span class="text-xs font-bold text-slate-700 flex items-center gap-1">
+                    <span>🏷️</span> <span>CMP-08 (Challan)</span>
+                  </span>
+                  <span class="px-2 py-0.5 rounded-full text-[11px] font-bold ${cmp08 === 'Filed' ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-600'}">${cmp08}</span>
+                </div>
+                <div class="mt-2.5 space-y-1 text-xs">
+                  <div class="flex items-center justify-between">
+                    <span class="text-slate-500">Payment Date:</span>
+                    <span class="font-bold ${cmp08Date ? 'text-slate-900 bg-white px-1.5 py-0.5 rounded border border-slate-200' : 'text-slate-400'}">${cmp08Date ? formatDate(cmp08Date) : 'Not recorded'}</span>
+                  </div>
+                  <div class="flex items-center justify-between text-[11px]">
+                    <span class="text-slate-500">ARN:</span>
+                    <span class="font-mono ${cmp08Arn ? 'text-slate-800 font-semibold' : 'text-slate-400'}">${cmp08Arn || '—'}</span>
+                  </div>
+                </div>
+              </div>
+
+              <!-- GSTR-4 Block -->
+              <div class="bg-slate-50/80 rounded-xl p-3 border border-slate-200/70">
+                <div class="flex items-center justify-between">
+                  <span class="text-xs font-bold text-slate-700 flex items-center gap-1">
+                    <span>📑</span> <span>GSTR-4 (Annual)</span>
+                  </span>
+                  <span class="px-2 py-0.5 rounded-full text-[11px] font-bold ${gstr4 === 'Filed' ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-600'}">${gstr4}</span>
+                </div>
+                <div class="mt-2.5 space-y-1 text-xs">
+                  <div class="flex items-center justify-between">
+                    <span class="text-slate-500">Return Date:</span>
+                    <span class="font-bold ${gstr4Date ? 'text-slate-900 bg-white px-1.5 py-0.5 rounded border border-slate-200' : 'text-slate-400'}">${gstr4Date ? formatDate(gstr4Date) : 'Not recorded'}</span>
+                  </div>
+                  <div class="flex items-center justify-between text-[11px]">
+                    <span class="text-slate-500">ARN:</span>
+                    <span class="font-mono ${gstr4Arn ? 'text-slate-800 font-semibold' : 'text-slate-400'}">${gstr4Arn || '—'}</span>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Turnover & Tax Calculated Block -->
+              <div class="bg-slate-50/80 rounded-xl p-3 border border-slate-200/70 flex flex-col justify-between">
+                <div>
+                  <div class="flex items-center justify-between">
+                    <span class="text-xs font-bold text-slate-700 flex items-center gap-1">
+                      <span>💰</span> <span>Tax & Turnover</span>
+                    </span>
+                    <span class="text-[10px] font-bold text-fuchsia-700 bg-fuchsia-50 px-1.5 py-0.2 rounded border border-fuchsia-200">Rate: ${taxRate}</span>
+                  </div>
+                  <div class="mt-2 space-y-1 text-xs">
+                    <div class="flex items-center justify-between">
+                      <span class="text-slate-500">Taxable Turnover:</span>
+                      <span class="font-semibold text-slate-800">${turnover ? `₹ ${Number(turnover).toLocaleString('en-IN')}` : '—'}</span>
+                    </div>
+                    <div class="flex items-center justify-between">
+                      <span class="text-slate-500">Tax Amount (${taxRate}):</span>
+                      <span class="font-bold text-fuchsia-700">${taxAmt ? `₹ ${Number(taxAmt).toLocaleString('en-IN')}` : 'Nil / 0'}</span>
+                    </div>
+                  </div>
+                </div>
+                ${remarks ? `<div class="text-[11px] text-slate-400 mt-2 line-clamp-1 italic">Note: ${escapeHtml(remarks)}</div>` : ''}
+              </div>
+            </div>
+          </div>
+        `;
+      }).join('');
+
+      html = cardsHtml;
+    }
+
+    container.innerHTML = html;
+
+    if (emptyState) {
+      emptyState.classList.toggle('hidden', periodsRendered > 0);
+    }
+  }
+
+  function openMasterEditFiling(clientId, scheme, period) {
+    const data = state.master.data;
+    if (!data) return;
+
+    state.master.editingFiling = { clientId, scheme, period };
+
+    const idInput = document.getElementById('edit-filing-client-id');
+    if (idInput) idInput.value = clientId;
+    const schemeInput = document.getElementById('edit-filing-scheme');
+    if (schemeInput) schemeInput.value = scheme;
+    const periodInput = document.getElementById('edit-filing-period');
+    if (periodInput) periodInput.value = period;
+
+    let companyName = clientId;
+    if (scheme === 'monthly') {
+      const c = (data.clients || []).find(x => x.id === clientId);
+      if (c) companyName = c.name;
+    } else if (scheme === 'qrmp') {
+      const q = (data.qrmpClients || []).find(x => x.id === clientId);
+      if (q) companyName = q.name;
+    } else if (scheme === 'composition') {
+      const cmp = (data.compositionClients || []).find(x => x.id === clientId);
+      if (cmp) companyName = cmp.name;
+    }
+
+    const subEl = document.getElementById('edit-filing-subtitle');
+    if (subEl) subEl.textContent = `${companyName} • ${period}`;
+
+    const container = document.getElementById('edit-filing-fields-container');
+    if (!container) return;
+
+    // Build form inputs based on scheme
+    if (scheme === 'monthly') {
+      const f = (data.filings && data.filings[period]) ? (data.filings[period][clientId] || {}) : {};
+      container.innerHTML = `
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <!-- GSTR-1 Status -->
+          <div>
+            <label class="block text-slate-700 font-semibold mb-1">GSTR-1 Status</label>
+            <select id="edit-m-g1-status" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 outline-none focus:ring-2 focus:ring-blue-500 font-medium">
+              <option value="Pending" ${f.gstr1 !== 'Filed' ? 'selected' : ''}>⏳ Pending</option>
+              <option value="Filed" ${f.gstr1 === 'Filed' ? 'selected' : ''}>✓ Filed</option>
+            </select>
+          </div>
+
+          <!-- GSTR-1 Date -->
+          <div>
+            <label class="block text-slate-700 font-semibold mb-1">GSTR-1 Filing Date</label>
+            <input type="date" id="edit-m-g1-date" value="${f.gstr1Date || ''}" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 outline-none focus:ring-2 focus:ring-blue-500">
+          </div>
+
+          <!-- GSTR-1 ARN -->
+          <div class="sm:col-span-2">
+            <label class="block text-slate-700 font-semibold mb-1">GSTR-1 ARN</label>
+            <input type="text" id="edit-m-g1-arn" value="${escapeHtml(f.gstr1Arn || '')}" placeholder="e.g. AA360826000001" class="w-full font-mono bg-slate-50 border border-slate-200 rounded-xl p-2.5 outline-none focus:ring-2 focus:ring-blue-500">
+          </div>
+
+          <!-- GSTR-3B Status -->
+          <div>
+            <label class="block text-slate-700 font-semibold mb-1">GSTR-3B Status</label>
+            <select id="edit-m-g3b-status" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 outline-none focus:ring-2 focus:ring-blue-500 font-medium">
+              <option value="Pending" ${f.gstr3b !== 'Filed' ? 'selected' : ''}>⏳ Pending</option>
+              <option value="Filed" ${f.gstr3b === 'Filed' ? 'selected' : ''}>✓ Filed</option>
+            </select>
+          </div>
+
+          <!-- GSTR-3B Date -->
+          <div>
+            <label class="block text-slate-700 font-semibold mb-1">GSTR-3B Filing Date</label>
+            <input type="date" id="edit-m-g3b-date" value="${f.gstr3bDate || ''}" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 outline-none focus:ring-2 focus:ring-blue-500">
+          </div>
+
+          <!-- GSTR-3B ARN -->
+          <div class="sm:col-span-2">
+            <label class="block text-slate-700 font-semibold mb-1">GSTR-3B ARN</label>
+            <input type="text" id="edit-m-g3b-arn" value="${escapeHtml(f.gstr3bArn || '')}" placeholder="e.g. AA360826300001" class="w-full font-mono bg-slate-50 border border-slate-200 rounded-xl p-2.5 outline-none focus:ring-2 focus:ring-blue-500">
+          </div>
+
+          <!-- Taxable Turnover / Amount -->
+          <div class="sm:col-span-2">
+            <label class="block text-slate-700 font-semibold mb-1">Taxable Turnover / Tax Amount (₹)</label>
+            <input type="number" id="edit-m-tax" value="${f.taxableAmount || ''}" placeholder="0" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 outline-none focus:ring-2 focus:ring-blue-500 font-bold text-slate-800">
+          </div>
+
+          <!-- Remarks -->
+          <div class="sm:col-span-2">
+            <label class="block text-slate-700 font-semibold mb-1">Remarks</label>
+            <input type="text" id="edit-m-remarks" value="${escapeHtml(f.remarks || '')}" placeholder="Optional notes" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 outline-none focus:ring-2 focus:ring-blue-500">
+          </div>
+        </div>
+      `;
+    } else if (scheme === 'qrmp') {
+      const f = (data.qrmpFilings && data.qrmpFilings[period]) ? (data.qrmpFilings[period][clientId] || {}) : {};
+      container.innerHTML = `
+        <div class="space-y-3.5">
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label class="block text-slate-700 font-semibold mb-1">M1 IFF Status</label>
+              <select id="edit-q-m1-status" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-2 outline-none">
+                <option value="Pending" ${f.m1Gstr1 !== 'Filed' ? 'selected' : ''}>Pending</option>
+                <option value="Filed" ${f.m1Gstr1 === 'Filed' ? 'selected' : ''}>Filed</option>
+              </select>
+            </div>
+            <div>
+              <label class="block text-slate-700 font-semibold mb-1">M1 Filing Date</label>
+              <input type="date" id="edit-q-m1-date" value="${f.m1Gstr1Date || ''}" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-2 outline-none">
+            </div>
+          </div>
+
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label class="block text-slate-700 font-semibold mb-1">M2 IFF Status</label>
+              <select id="edit-q-m2-status" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-2 outline-none">
+                <option value="Pending" ${f.m2Gstr1 !== 'Filed' ? 'selected' : ''}>Pending</option>
+                <option value="Filed" ${f.m2Gstr1 === 'Filed' ? 'selected' : ''}>Filed</option>
+              </select>
+            </div>
+            <div>
+              <label class="block text-slate-700 font-semibold mb-1">M2 Filing Date</label>
+              <input type="date" id="edit-q-m2-date" value="${f.m2Gstr1Date || ''}" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-2 outline-none">
+            </div>
+          </div>
+
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label class="block text-slate-700 font-semibold mb-1">M3 GSTR-1 Status</label>
+              <select id="edit-q-m3-status" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-2 outline-none">
+                <option value="Pending" ${f.m3Gstr1 !== 'Filed' ? 'selected' : ''}>Pending</option>
+                <option value="Filed" ${f.m3Gstr1 === 'Filed' ? 'selected' : ''}>Filed</option>
+              </select>
+            </div>
+            <div>
+              <label class="block text-slate-700 font-semibold mb-1">M3 Filing Date</label>
+              <input type="date" id="edit-q-m3-date" value="${f.m3Gstr1Date || ''}" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-2 outline-none">
+            </div>
+          </div>
+
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label class="block text-slate-700 font-semibold mb-1">Quarterly 3B Status</label>
+              <select id="edit-q-g3b-status" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-2 outline-none">
+                <option value="Pending" ${f.gstr3b !== 'Filed' ? 'selected' : ''}>Pending</option>
+                <option value="Filed" ${f.gstr3b === 'Filed' ? 'selected' : ''}>Filed</option>
+              </select>
+            </div>
+            <div>
+              <label class="block text-slate-700 font-semibold mb-1">3B Filing Date</label>
+              <input type="date" id="edit-q-g3b-date" value="${f.gstr3bDate || ''}" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-2 outline-none">
+            </div>
+          </div>
+
+          <div>
+            <label class="block text-slate-700 font-semibold mb-1">Tax Amount / Turnover (₹)</label>
+            <input type="number" id="edit-q-tax" value="${f.taxableAmount || ''}" placeholder="0" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 outline-none font-bold">
+          </div>
+        </div>
+      `;
+    } else if (scheme === 'composition') {
+      const f = (data.compositionFilings && data.compositionFilings[period]) ? (data.compositionFilings[period][clientId] || {}) : {};
+      container.innerHTML = `
+        <div class="space-y-3.5">
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label class="block text-slate-700 font-semibold mb-1">CMP-08 Status</label>
+              <select id="edit-c-cmp08-status" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-2 outline-none">
+                <option value="Pending" ${f.cmp08 !== 'Filed' ? 'selected' : ''}>Pending</option>
+                <option value="Filed" ${f.cmp08 === 'Filed' ? 'selected' : ''}>Filed</option>
+              </select>
+            </div>
+            <div>
+              <label class="block text-slate-700 font-semibold mb-1">Payment Date</label>
+              <input type="date" id="edit-c-cmp08-date" value="${f.cmp08Date || ''}" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-2 outline-none">
+            </div>
+          </div>
+
+          <div>
+            <label class="block text-slate-700 font-semibold mb-1">CMP-08 ARN</label>
+            <input type="text" id="edit-c-cmp08-arn" value="${escapeHtml(f.cmp08Arn || '')}" placeholder="ARN" class="w-full font-mono bg-slate-50 border border-slate-200 rounded-xl p-2 outline-none">
+          </div>
+
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label class="block text-slate-700 font-semibold mb-1">Taxable Turnover (₹)</label>
+              <input type="number" id="edit-c-turnover" value="${f.taxableTurnover || ''}" placeholder="0" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-2 outline-none">
+            </div>
+            <div>
+              <label class="block text-slate-700 font-semibold mb-1">Tax Amount (₹)</label>
+              <input type="number" id="edit-c-tax" value="${f.taxAmount || ''}" placeholder="0" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-2 outline-none font-bold">
+            </div>
+          </div>
+
+          <div>
+            <label class="block text-slate-700 font-semibold mb-1">Remarks</label>
+            <input type="text" id="edit-c-remarks" value="${escapeHtml(f.remarks || '')}" placeholder="Optional notes" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-2 outline-none">
+          </div>
+        </div>
+      `;
+    }
+
+    openModal('masterEditFilingModal');
+  }
+
+  async function handleSaveMasterFiling(e) {
+    if (e && e.preventDefault) e.preventDefault();
+
+    const sel = state.master.editingFiling;
+    if (!sel) return;
+
+    const { clientId, scheme, period } = sel;
+    const data = state.master.data;
+    if (!data) return;
+
+    let payload = {};
+
+    if (scheme === 'monthly') {
+      const g1Status = document.getElementById('edit-m-g1-status')?.value || 'Pending';
+      const g1Date = document.getElementById('edit-m-g1-date')?.value || '';
+      const g1Arn = document.getElementById('edit-m-g1-arn')?.value.trim() || '';
+      const g3bStatus = document.getElementById('edit-m-g3b-status')?.value || 'Pending';
+      const g3bDate = document.getElementById('edit-m-g3b-date')?.value || '';
+      const g3bArn = document.getElementById('edit-m-g3b-arn')?.value.trim() || '';
+      const tax = document.getElementById('edit-m-tax')?.value.trim() || '';
+      const remarks = document.getElementById('edit-m-remarks')?.value.trim() || '';
+
+      payload = {
+        gstr1: g1Status,
+        gstr1Date: g1Date,
+        gstr1Arn: g1Arn,
+        gstr3b: g3bStatus,
+        gstr3bDate: g3bDate,
+        gstr3bArn: g3bArn,
+        taxableAmount: tax,
+        remarks: remarks
+      };
+
+      // Update local master object
+      if (!data.filings) data.filings = {};
+      if (!data.filings[period]) data.filings[period] = {};
+      data.filings[period][clientId] = {
+        ...(data.filings[period][clientId] || { clientId }),
+        ...payload
+      };
+
+      // Call API
+      try {
+        await fetch(`/api/filings/${encodeURIComponent(period)}/${encodeURIComponent(clientId)}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+      } catch (err) {}
+
+    } else if (scheme === 'qrmp') {
+      const m1Status = document.getElementById('edit-q-m1-status')?.value || 'Pending';
+      const m1Date = document.getElementById('edit-q-m1-date')?.value || '';
+      const m2Status = document.getElementById('edit-q-m2-status')?.value || 'Pending';
+      const m2Date = document.getElementById('edit-q-m2-date')?.value || '';
+      const m3Status = document.getElementById('edit-q-m3-status')?.value || 'Pending';
+      const m3Date = document.getElementById('edit-q-m3-date')?.value || '';
+      const g3bStatus = document.getElementById('edit-q-g3b-status')?.value || 'Pending';
+      const g3bDate = document.getElementById('edit-q-g3b-date')?.value || '';
+      const tax = document.getElementById('edit-q-tax')?.value.trim() || '';
+
+      payload = {
+        m1Gstr1: m1Status,
+        m1Gstr1Date: m1Date,
+        m2Gstr1: m2Status,
+        m2Gstr1Date: m2Date,
+        m3Gstr1: m3Status,
+        m3Gstr1Date: m3Date,
+        gstr3b: g3bStatus,
+        gstr3bDate: g3bDate,
+        taxableAmount: tax
+      };
+
+      if (!data.qrmpFilings) data.qrmpFilings = {};
+      if (!data.qrmpFilings[period]) data.qrmpFilings[period] = {};
+      data.qrmpFilings[period][clientId] = {
+        ...(data.qrmpFilings[period][clientId] || { clientId }),
+        ...payload
+      };
+
+      try {
+        await fetch(`/api/qrmp/filings/${encodeURIComponent(period)}/${encodeURIComponent(clientId)}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+      } catch (err) {}
+
+    } else if (scheme === 'composition') {
+      const cmp08Status = document.getElementById('edit-c-cmp08-status')?.value || 'Pending';
+      const cmp08Date = document.getElementById('edit-c-cmp08-date')?.value || '';
+      const cmp08Arn = document.getElementById('edit-c-cmp08-arn')?.value.trim() || '';
+      const turnover = document.getElementById('edit-c-turnover')?.value.trim() || '';
+      const tax = document.getElementById('edit-c-tax')?.value.trim() || '';
+      const remarks = document.getElementById('edit-c-remarks')?.value.trim() || '';
+
+      payload = {
+        cmp08: cmp08Status,
+        cmp08Date: cmp08Date,
+        cmp08Arn: cmp08Arn,
+        taxableTurnover: turnover,
+        taxAmount: tax,
+        remarks: remarks
+      };
+
+      if (!data.compositionFilings) data.compositionFilings = {};
+      if (!data.compositionFilings[period]) data.compositionFilings[period] = {};
+      data.compositionFilings[period][clientId] = {
+        ...(data.compositionFilings[period][clientId] || { clientId }),
+        ...payload
+      };
+
+      try {
+        await fetch(`/api/composition/filings/${encodeURIComponent(period)}/${encodeURIComponent(clientId)}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+      } catch (err) {}
+    }
+
+    // Save to local cache
+    try {
+      localStorage.setItem(MASTER_STORAGE_KEY, JSON.stringify(data));
+    } catch (e) {}
+
+    closeModal('masterEditFilingModal');
+    renderMasterCompanyPeriods();
+    updateMasterKpis();
+    renderMasterView();
+
+    // Re-update summary chips in company detail modal
+    if (state.master.selectedCompany) {
+      const compUnified = { id: clientId, scheme, rent: '', rentAmount: '' };
+      const compInfo = getCompanyComplianceInfo(compUnified);
+      const statFiledEl = document.getElementById('modal-company-stat-filed');
+      if (statFiledEl) statFiledEl.textContent = `${compInfo.filledCount} of ${compInfo.totalPeriods} ${scheme === 'monthly' ? 'Months' : 'Quarters'}`;
+      const statTaxEl = document.getElementById('modal-company-stat-tax');
+      if (statTaxEl) statTaxEl.textContent = compInfo.totalTax > 0 ? `₹ ${compInfo.totalTax.toLocaleString('en-IN')}` : '₹ 0 (Nil / Not recorded)';
+      const statDateEl = document.getElementById('modal-company-stat-date');
+      if (statDateEl) statDateEl.textContent = compInfo.latestDate ? formatDate(compInfo.latestDate) : 'No filing date recorded';
+    }
+
+    showToast('Filing dates and tax details saved successfully!');
+
+    // Notify GSTR iframe if embedded
+    const frame = document.getElementById('gstr-frame');
+    if (frame && frame.contentWindow) {
+      try {
+        frame.contentWindow.postMessage({ type: 'GSTR_DATA_UPDATED' }, '*');
+      } catch (e) {}
+    }
+  }
+
+  function exportMasterCSV() {
+    const allCompanies = getAllMasterCompanies();
+    if (allCompanies.length === 0) {
+      showToast('No master companies to export');
+      return;
+    }
+
+    const headers = [
+      'S.No',
+      'Scheme',
+      'Company Name',
+      'Portal User ID',
+      'GSTIN',
+      'Premises Option',
+      'Rent Amount',
+      'Total Periods',
+      'Filled Periods Count',
+      'Filled Periods List',
+      'Total Recorded Tax (INR)',
+      'Latest Filing Date',
+      'Remarks'
+    ];
+
+    const rows = allCompanies.map((c, idx) => {
+      const compInfo = getCompanyComplianceInfo(c);
+      return [
+        idx + 1,
+        c.scheme === 'monthly' ? 'Monthly (Regular 3B)' : (c.scheme === 'qrmp' ? 'QRMP (Quarterly)' : 'Composition (CMP-08)'),
+        `"${(c.name || '').replace(/"/g, '""')}"`,
+        `"${(c.user || '').replace(/"/g, '""')}"`,
+        `"${(c.gst || '').replace(/"/g, '""')}"`,
+        `"${(c.rent || '').replace(/"/g, '""')}"`,
+        c.rentAmount || '0',
+        compInfo.totalPeriods,
+        compInfo.filledCount,
+        `"${(compInfo.filledList || []).join('; ')}"`,
+        compInfo.totalTax || '0',
+        compInfo.latestDate || '',
+        `"${(c.remarks || '').replace(/"/g, '""')}"`
+      ].join(',');
+    });
+
+    const csvContent = [headers.join(','), ...rows].join('\r\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.setAttribute('href', url);
+    link.setAttribute('download', `BRT_GST_Master_Compliance_Directory_${getTodayDate()}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+
+    showToast('Master Compliance Directory exported to CSV!');
+  }
+
+  async function refreshMasterData() {
+    showToast('Refreshing master compliance data...');
+    await loadMasterData(true);
+    renderMasterView();
+    showToast('Master data refreshed successfully!');
+  }
+
+  function copyMasterText(text, msg) {
+    if (!text || text === '—') return;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(() => {
+        showToast(msg || 'Copied to clipboard');
+      }).catch(() => {
+        showToast(msg || 'Copied');
+      });
+    } else {
+      showToast(msg || 'Copied');
+    }
+  }
+
   // ==================== APP INITIALIZATION ====================
   async function init() {
     loadData();
+    loadMasterData(false);
     updateCurrencySymbols();
     await loadServerConfig();
     updateLoginDbStatus();
@@ -6147,7 +7643,14 @@ WHERE id = 'main_store';`;
     const isAuth = checkAuth();
     if (isAuth) {
       showMainApp();
-      showView('dashboard');
+      const hash = (window.location.hash || '').replace('#', '').trim().toLowerCase();
+      if (hash === 'master') {
+        showView('master');
+      } else if (hash === 'gstr') {
+        showView('gstr');
+      } else {
+        showView('dashboard');
+      }
       checkCloudSync(false, { forcePull: true });
     } else {
       showLoginScreen();
@@ -6174,6 +7677,8 @@ WHERE id = 'main_store';`;
       'pendingInvoiceModal',
       'editBusinessProfileModal',
       'cloudDatabaseModal',
+      'masterCompanyDetailModal',
+      'masterEditFilingModal',
     ];
 
     // Close modals and dropdowns on Escape key
@@ -6318,6 +7823,20 @@ WHERE id = 'main_store';`;
     manualCloudSync,
     syncToCloud,
     checkCloudSync,
+    renderMasterView,
+    setMasterSchemeFilter,
+    setMasterStatusFilter,
+    setMasterPremisesFilter,
+    onMasterSearch,
+    clearMasterSearch,
+    resetMasterFilters,
+    openMasterCompanyDetail,
+    setMasterPeriodFilter,
+    openMasterEditFiling,
+    handleSaveMasterFiling,
+    exportMasterCSV,
+    refreshMasterData,
+    copyMasterText,
     get activeClientId() {
       return state.activeClientId;
     },

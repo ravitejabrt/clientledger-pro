@@ -320,6 +320,23 @@
     const pathname = urlObj.pathname;
     const body = options.body ? (typeof options.body === 'string' ? JSON.parse(options.body) : options.body) : {};
 
+    // 0. GET /api/master-data - Unified Master Data endpoint
+    if (method === 'GET' && (pathname === '/api/master-data' || pathname === '/api/master-data/')) {
+      return {
+        success: true,
+        clients: state.clients || [],
+        months: state.months || [],
+        filings: state.filings || {},
+        qrmpClients: state.qrmpClients || [],
+        qrmpQuarters: state.qrmpQuarters || [],
+        qrmpFilings: state.qrmpFilings || {},
+        compositionClients: state.compositionClients || [],
+        compositionQuarters: state.compositionQuarters || [],
+        compositionFilings: state.compositionFilings || {},
+        periodConfig: state.periodConfig || {}
+      };
+    }
+
     // 1. GET /api/period
     if (method === 'GET' && pathname === '/api/period') {
       if (!state.periodConfig) {
