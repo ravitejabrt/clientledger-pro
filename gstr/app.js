@@ -4557,6 +4557,13 @@
       timeStyle: 'short'
     });
 
+    const bizProfile = getBusinessProfile();
+    const bizName = bizProfile.businessName || 'ClientLedger Pro';
+    const bizAddress = bizProfile.businessAddress || '';
+    const bizContactParts = [];
+    if (bizProfile.businessPhone) bizContactParts.push(`Phone: ${escapeHtml(bizProfile.businessPhone)}`);
+    if (bizProfile.businessEmail) bizContactParts.push(`Email: ${escapeHtml(bizProfile.businessEmail)}`);
+
     let tableHtml = '';
 
     if (scheme === 'monthly') {
@@ -4712,6 +4719,11 @@
           .org-sub {
             font-size: 8.5pt;
             color: #64748b;
+            margin-top: 2px;
+          }
+          .org-contact {
+            font-size: 8.5pt;
+            color: #475569;
             margin-top: 2px;
           }
           .report-tag {
@@ -4875,7 +4887,9 @@
       <body>
         <div class="header-box">
           <div>
-            <div class="org-title">ClientLedger Pro</div>
+            <div class="org-title">${escapeHtml(bizName)}</div>
+            ${bizAddress ? `<div class="org-contact">${escapeHtml(bizAddress)}</div>` : ''}
+            ${bizContactParts.length > 0 ? `<div class="org-contact">${bizContactParts.join(' &bull; ')}</div>` : ''}
             <div class="org-sub">GST Returns Filing &amp; Statutory Compliance Tracker</div>
           </div>
           <div class="report-tag">
@@ -4926,7 +4940,7 @@
 
         <div class="footer-box">
           <div>
-            <div>Computer-generated GST compliance statement from ClientLedger Pro.</div>
+            <div>Computer-generated GST compliance statement from ${escapeHtml(bizName)}.</div>
             <div>Valid for internal audit, client verification, and compliance record keeping.</div>
           </div>
           <div class="sign-box">
@@ -5340,6 +5354,52 @@
     setTimeout(() => {
       toast.style.display = 'none';
     }, 3500);
+  }
+
+  function getBusinessProfile() {
+    const profile = {
+      businessName: '',
+      businessAddress: '',
+      businessPhone: '',
+      businessEmail: ''
+    };
+    try {
+      if (window.parent && window.parent !== window && window.parent.app && typeof window.parent.app.getBusinessProfile === 'function') {
+        const p = window.parent.app.getBusinessProfile();
+        if (p) {
+          profile.businessName = (p.businessName || '').trim();
+          profile.businessAddress = (p.businessAddress || '').trim();
+          profile.businessPhone = (p.businessPhone || '').trim();
+          profile.businessEmail = (p.businessEmail || '').trim();
+          return profile;
+        }
+      }
+    } catch (_) {}
+
+    const storageSources = [localStorage];
+    try {
+      if (window.parent && window.parent !== window && window.parent.localStorage) {
+        storageSources.unshift(window.parent.localStorage);
+      }
+    } catch (_) {}
+
+    for (const st of storageSources) {
+      if (!st) continue;
+      try {
+        const raw = st.getItem('clientledger_pro_settings_v1');
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && typeof parsed === 'object') {
+            profile.businessName = (parsed.businessName || '').trim();
+            profile.businessAddress = (parsed.businessAddress || '').trim();
+            profile.businessPhone = (parsed.businessPhone || '').trim();
+            profile.businessEmail = (parsed.businessEmail || '').trim();
+            break;
+          }
+        }
+      } catch (_) {}
+    }
+    return profile;
   }
 
   function escapeHtml(str) {
