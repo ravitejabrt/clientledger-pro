@@ -6,6 +6,8 @@
   let currentScheme = 'monthly'; // 'monthly' | 'qrmp' | 'composition'
   let appActiveMonth = 'NOV 2026';
   let isJanuaryEntered = false;
+  let lastAutoRolledMonth = '';
+  let autoRolloverInFlight = false;
 
   // --- MONTHLY STATE (Preserved 1:1 with Screenshot) ---
   let currentMonth = 'OCT 2026'; // When working month is Nov 2026, return period is Oct 2026
@@ -327,17 +329,26 @@
     }
 
     await fetchPeriodStatus();
-    await fetchMonths();
-    if (monthsList.length > 0) {
-      // In Nov 2026, return period must show only till Oct 2026 (strictly preceding working month)
-      const available = getAvailableMonthlyReturnPeriods();
-      currentMonth = available.length > 0 ? available[available.length - 1].name : 'OCT 2026';
-      renderPeriodDropdown();
-      await fetchFilings(currentMonth);
+    const didAutoRoll = await checkAndApplyAutoRollover();
+    if (!didAutoRoll) {
+      await fetchMonths();
+      if (monthsList.length > 0) {
+        const available = getAvailableMonthlyReturnPeriods();
+        currentMonth = available.length > 0 ? available[available.length - 1].name : 'OCT 2026';
+        renderPeriodDropdown();
+        await fetchFilings(currentMonth);
+      }
+      // Pre-fetch QRMP and Composition quarters in the background
+      await fetchQrmpQuarters();
+      await fetchCompositionQuarters();
     }
-    // Pre-fetch QRMP and Composition quarters in the background
-    await fetchQrmpQuarters();
-    await fetchCompositionQuarters();
+
+    // Automatically roll over when tab regains focus or crosses into a new calendar month
+    window.addEventListener('focus', () => { checkAndApplyAutoRollover(); });
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) checkAndApplyAutoRollover();
+    });
+    setInterval(() => { checkAndApplyAutoRollover(); }, 60000);
   }
 
   // --- SCHEME SWITCHING ---
@@ -503,6 +514,32 @@
     return null;
   }
 
+  function getCurrentCalendarMonthName(now = new Date()) {
+    return `${MONTH_NAMES[now.getMonth()]} ${now.getFullYear()}`;
+  }
+
+  function getNextCalendarMonthName(monthName) {
+    const parsed = parseMonthYear(monthName);
+    if (!parsed) return null;
+    const nextMIdx = parsed.monthIndex === 11 ? 0 : parsed.monthIndex + 1;
+    const nextYear = parsed.monthIndex === 11 ? parsed.year + 1 : parsed.year;
+    return `${MONTH_NAMES[nextMIdx]} ${nextYear}`;
+  }
+
+  function addCalendarMonths(monthName, count) {
+    const parsed = parseMonthYear(monthName);
+    if (!parsed) return monthName;
+    const total = parsed.year * 12 + parsed.monthIndex + count;
+    const y = Math.floor(total / 12);
+    const m = ((total % 12) + 12) % 12;
+    return `${MONTH_NAMES[m]} ${y}`;
+  }
+
+  function isMonthAtLeastJan2027(monthName) {
+    const parsed = parseMonthYear(monthName);
+    return Boolean(parsed && (parsed.year > 2027 || (parsed.year === 2027 && parsed.monthIndex >= 0)));
+  }
+
   function isMonthBefore(str1, str2) {
     const p1 = parseMonthYear(str1);
     const p2 = parseMonthYear(str2);
@@ -584,22 +621,70 @@
     }
   }
 
-  // --- PERIOD MANAGEMENT & QUARTER UNLOCK LOGIC ---
+  // --- PERIOD MANAGEMENT & AUTO MONTH ROLLOVER LOGIC ---
   async function fetchPeriodStatus() {
     try {
       const data = await apiFetch('/api/period');
       if (data && data.periodConfig) {
         appActiveMonth = data.periodConfig.activeMonth || 'NOV 2026';
         isJanuaryEntered = Boolean(data.periodConfig.enteredJanuary);
+        lastAutoRolledMonth = data.periodConfig.lastAutoRolledMonth || '';
         updatePeriodStatusUi();
       }
     } catch (_) {}
   }
 
-  function updatePeriodStatusUi() {
-    if (workingMonthSelect) {
-      workingMonthSelect.value = appActiveMonth;
+  async function checkAndApplyAutoRollover() {
+    if (autoRolloverInFlight) return false;
+    const realMonth = getCurrentCalendarMonthName();
+    if (!isMonthBefore(appActiveMonth, realMonth)) return false;
+    if (lastAutoRolledMonth === realMonth) return false;
+
+    autoRolloverInFlight = true;
+    try {
+      const ok = await setWorkingMonth(realMonth, {
+        autoRolledTo: realMonth,
+        isAutoRollover: true
+      });
+      return ok;
+    } finally {
+      autoRolloverInFlight = false;
     }
+  }
+
+  function renderWorkingMonthOptions(realMonth) {
+    if (!workingMonthSelect) return;
+    const startParsed = parseMonthYear('NOV 2026');
+    const activeParsed = parseMonthYear(appActiveMonth) || startParsed;
+    const realParsed = parseMonthYear(realMonth) || startParsed;
+    const mar2027Parsed = parseMonthYear('MAR 2027');
+
+    const minOrdinal = Math.min(
+      startParsed.year * 12 + startParsed.monthIndex,
+      activeParsed.year * 12 + activeParsed.monthIndex
+    );
+    const maxOrdinal = Math.max(
+      mar2027Parsed.year * 12 + mar2027Parsed.monthIndex,
+      realParsed.year * 12 + realParsed.monthIndex + 4,
+      activeParsed.year * 12 + activeParsed.monthIndex + 1
+    );
+
+    workingMonthSelect.innerHTML = '';
+    for (let ord = minOrdinal; ord <= maxOrdinal; ord++) {
+      const y = Math.floor(ord / 12);
+      const m = ord % 12;
+      const mName = `${MONTH_NAMES[m]} ${y}`;
+      const opt = document.createElement('option');
+      opt.value = mName;
+      opt.textContent = (mName === realMonth) ? `${mName} (Present)` : mName;
+      workingMonthSelect.appendChild(opt);
+    }
+    workingMonthSelect.value = appActiveMonth;
+  }
+
+  function updatePeriodStatusUi() {
+    const realMonth = getCurrentCalendarMonthName();
+    renderWorkingMonthOptions(realMonth);
 
     const availableMonths = getAvailableMonthlyReturnPeriods();
     const latestReturnMonth = availableMonths.length > 0 ? availableMonths[availableMonths.length - 1].name : 'OCT 2026';
@@ -623,51 +708,58 @@
     }
 
     if (btnAdvanceMonth && btnAdvanceMonthText) {
-      if (appActiveMonth.includes('NOV')) {
-        btnAdvanceMonthText.textContent = 'Advance to DEC 2026 ➔';
-        btnAdvanceMonth.setAttribute('data-target-month', 'DEC 2026');
-        btnAdvanceMonth.style.display = 'inline-flex';
-        if (btnResetNov) btnResetNov.style.display = 'none';
-      } else if (appActiveMonth.includes('DEC')) {
-        btnAdvanceMonthText.textContent = 'Advance to JAN 2027 ➔';
-        btnAdvanceMonth.setAttribute('data-target-month', 'JAN 2027');
-        btnAdvanceMonth.style.display = 'inline-flex';
-        if (btnResetNov) btnResetNov.style.display = 'inline-flex';
-      } else if (appActiveMonth.includes('JAN')) {
-        btnAdvanceMonthText.textContent = 'Advance to FEB 2027 ➔';
-        btnAdvanceMonth.setAttribute('data-target-month', 'FEB 2027');
-        btnAdvanceMonth.style.display = 'inline-flex';
-        if (btnResetNov) btnResetNov.style.display = 'inline-flex';
+      const nextMonth = getNextCalendarMonthName(appActiveMonth) || addCalendarMonths(appActiveMonth, 1);
+      btnAdvanceMonthText.textContent = `Advance to ${nextMonth} ➔`;
+      btnAdvanceMonth.setAttribute('data-target-month', nextMonth);
+      btnAdvanceMonth.title = `Advance to next calendar month (${nextMonth})`;
+      btnAdvanceMonth.style.display = 'inline-flex';
+    }
+
+    if (btnResetNov) {
+      if (appActiveMonth !== realMonth) {
+        const span = btnResetNov.querySelector('span');
+        if (span) span.textContent = `↩ Back to ${realMonth} (Present)`;
+        btnResetNov.setAttribute('data-target-month', realMonth);
+        btnResetNov.title = `Return to current calendar month (${realMonth})`;
+        btnResetNov.style.display = 'inline-flex';
       } else {
-        btnAdvanceMonth.style.display = 'none';
-        if (btnResetNov) btnResetNov.style.display = 'inline-flex';
+        btnResetNov.style.display = 'none';
       }
     }
   }
 
-  async function setWorkingMonth(newMonth) {
+  async function setWorkingMonth(newMonth, options = {}) {
     try {
-      const upper = newMonth.toUpperCase();
-      const isJan = upper.includes('JAN') || upper.includes('2027');
+      const wasJanEntered = isJanuaryEntered;
+      const isJan = isMonthAtLeastJan2027(newMonth);
+      const payload = {
+        activeMonth: newMonth,
+        enteredJanuary: isJan
+      };
+      if (options.autoRolledTo !== undefined) {
+        payload.autoRolledTo = options.autoRolledTo;
+      }
 
       const res = await apiFetch('/api/period', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          activeMonth: newMonth,
-          enteredJanuary: isJan
-        })
+        body: JSON.stringify(payload)
       });
 
       if (res.success) {
         appActiveMonth = res.periodConfig.activeMonth;
         isJanuaryEntered = Boolean(res.periodConfig.enteredJanuary);
-        updatePeriodStatusUi();
+        if (res.periodConfig.lastAutoRolledMonth !== undefined) {
+          lastAutoRolledMonth = res.periodConfig.lastAutoRolledMonth;
+        } else if (options.autoRolledTo !== undefined) {
+          lastAutoRolledMonth = options.autoRolledTo;
+        }
 
         // Refresh months & quarters lists from server
         await fetchMonths();
         await fetchQrmpQuarters();
         await fetchCompositionQuarters();
+        updatePeriodStatusUi();
 
         // Update default selection for monthly return period
         const availableMonths = getAvailableMonthlyReturnPeriods();
@@ -677,11 +769,20 @@
         if (isJanuaryEntered) {
           currentQrmpQuarter = 'Q4 (OCT - DEC 2026)';
           currentCompositionQuarter = 'Q4 (OCT - DEC 2026)';
-          showToast(`🚀 Entered ${appActiveMonth}: Q4 (OCT - DEC 2026) is unlocked! Q3 data copied to Q4.`);
+          if (options.isAutoRollover) {
+            const q4Note = !wasJanEntered ? ' & Q4 (OCT - DEC 2026) unlocked!' : '!';
+            showToast(`🗓️ Auto Month Rollover: ${appActiveMonth} started — ${currentMonth} return period active${q4Note}`);
+          } else {
+            showToast(`🚀 Entered ${appActiveMonth}: Q4 (OCT - DEC 2026) is unlocked! Q3 data copied to Q4.`);
+          }
         } else {
           currentQrmpQuarter = 'Q3 (JUL - SEP 2026)';
           currentCompositionQuarter = 'Q3 (JUL - SEP 2026)';
-          showToast(`Working calendar set to ${appActiveMonth}: Return periods available till ${currentMonth}!`);
+          if (options.isAutoRollover) {
+            showToast(`🗓️ Auto Month Rollover: ${appActiveMonth} started — return period ${currentMonth} is now active!`);
+          } else {
+            showToast(`Working calendar set to ${appActiveMonth}: Return periods available till ${currentMonth}!`);
+          }
         }
 
         renderPeriodDropdown();
@@ -693,10 +794,12 @@
         } else if (currentScheme === 'composition') {
           await fetchCompositionFilings(currentCompositionQuarter);
         }
+        return true;
       }
     } catch (err) {
       showToast('Error updating working month: ' + err.message);
     }
+    return false;
   }
 
   async function setJanuaryPeriod(enteredJan, monthName) {
@@ -2146,22 +2249,23 @@
     // Working Month selector dropdown (Active Compliance Month)
     if (workingMonthSelect) {
       workingMonthSelect.addEventListener('change', async (e) => {
-        await setWorkingMonth(e.target.value);
+        await setWorkingMonth(e.target.value, { autoRolledTo: getCurrentCalendarMonthName() });
       });
     }
 
     // Advance Month Action button
     if (btnAdvanceMonth) {
       btnAdvanceMonth.addEventListener('click', async () => {
-        const target = btnAdvanceMonth.getAttribute('data-target-month') || 'DEC 2026';
-        await setWorkingMonth(target);
+        const target = btnAdvanceMonth.getAttribute('data-target-month') || getNextCalendarMonthName(appActiveMonth) || 'DEC 2026';
+        await setWorkingMonth(target, { autoRolledTo: getCurrentCalendarMonthName() });
       });
     }
 
-    // Reset back to NOV 2026 button
+    // Reset back to current calendar month button
     if (btnResetNov) {
       btnResetNov.addEventListener('click', async () => {
-        await setWorkingMonth('NOV 2026');
+        const target = btnResetNov.getAttribute('data-target-month') || getCurrentCalendarMonthName();
+        await setWorkingMonth(target, { autoRolledTo: getCurrentCalendarMonthName() });
       });
     }
 

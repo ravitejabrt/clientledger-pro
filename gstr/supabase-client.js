@@ -68,6 +68,111 @@
     return null;
   }
 
+  function isMonthAtLeastJan2027(monthName) {
+    const parsed = parseMonthYear(monthName);
+    return Boolean(parsed && (parsed.year > 2027 || (parsed.year === 2027 && parsed.monthIndex >= 0)));
+  }
+
+  function formatDueMonthTag(monthIndex, year) {
+    const m = MONTH_NAMES[monthIndex];
+    return `${m.charAt(0)}${m.slice(1).toLowerCase()}-${year}`;
+  }
+
+  function ensureMonthsAndFilingsThrough(targetWorkingMonth, state) {
+    const targetParsed = parseMonthYear(targetWorkingMonth);
+    if (!targetParsed) return [];
+    if (!Array.isArray(state.months)) state.months = [];
+    if (!state.filings) state.filings = {};
+
+    const addedMonths = [];
+    let cursor = { monthIndex: 3, year: 2026 }; // Start from APR 2026
+    const targetOrdinal = targetParsed.year * 12 + targetParsed.monthIndex;
+
+    while (cursor.year * 12 + cursor.monthIndex <= targetOrdinal) {
+      const mName = `${MONTH_NAMES[cursor.monthIndex]} ${cursor.year}`;
+      const exists = state.months.some(m => {
+        const p = parseMonthYear(m.name);
+        return p && p.monthIndex === cursor.monthIndex && p.year === cursor.year;
+      });
+      if (!exists) {
+        const nextMIdx = cursor.monthIndex === 11 ? 0 : cursor.monthIndex + 1;
+        const nextYear = cursor.monthIndex === 11 ? cursor.year + 1 : cursor.year;
+        const dueTag = formatDueMonthTag(nextMIdx, nextYear);
+        const newMonth = {
+          id: mName,
+          name: mName,
+          title: `${FULL_MONTHS[cursor.monthIndex]} ${cursor.year}`,
+          g1Due: `11-${dueTag}`,
+          g3bDue: `20-${dueTag}`
+        };
+        state.months.push(newMonth);
+        addedMonths.push(newMonth);
+      }
+      const nextMIdx = cursor.monthIndex === 11 ? 0 : cursor.monthIndex + 1;
+      const nextYear = cursor.monthIndex === 11 ? cursor.year + 1 : cursor.year;
+      cursor = { monthIndex: nextMIdx, year: nextYear };
+    }
+
+    state.months.sort((a, b) => {
+      const pa = parseMonthYear(a.name);
+      const pb = parseMonthYear(b.name);
+      if (!pa || !pb) return 0;
+      return (pa.year * 12 + pa.monthIndex) - (pb.year * 12 + pb.monthIndex);
+    });
+
+    const touchedPeriods = [];
+    const returnPeriods = state.months.filter(m => isMonthBefore(m.name, targetWorkingMonth));
+    returnPeriods.forEach(m => {
+      const prevMonthName = getPreviousMonthName(m.name, state);
+      const prevFilings = (prevMonthName && state.filings[prevMonthName]) ? state.filings[prevMonthName] : null;
+      const hadPeriod = Boolean(state.filings[m.name]);
+      if (!state.filings[m.name]) state.filings[m.name] = {};
+      const targetFilings = state.filings[m.name];
+      let periodModified = !hadPeriod;
+
+      (state.clients || []).forEach(c => {
+        const prevF = prevFilings ? prevFilings[c.id] : null;
+        const existing = targetFilings[c.id];
+        if (!existing) {
+          targetFilings[c.id] = {
+            clientId: c.id,
+            name: (prevF && prevF.name) || c.name,
+            rent: (prevF && prevF.rent !== undefined && prevF.rent !== '') ? prevF.rent : (c.defaultRent || ''),
+            rentAmount: (prevF && prevF.rentAmount !== undefined && prevF.rentAmount !== '') ? prevF.rentAmount : (c.rentAmount || ''),
+            suggestedRentAmount: (prevF && prevF.rentAmount) || c.rentAmount || '',
+            taxableAmount: '',
+            gstr1: 'Pending',
+            gstr1Arn: '',
+            gstr1Date: '',
+            gstr3b: 'Pending',
+            gstr3bArn: '',
+            gstr3bDate: '',
+            remarks: (prevF && prevF.remarks) || c.remarks || ''
+          };
+          periodModified = true;
+        } else if (prevF) {
+          if (!existing.editedName && prevF.name && existing.name !== prevF.name) {
+            existing.name = prevF.name;
+            periodModified = true;
+          }
+          if (!existing.editedRent && prevF.rent !== undefined && prevF.rent !== '' && existing.rent !== prevF.rent) {
+            existing.rent = prevF.rent;
+            periodModified = true;
+          }
+          if (!existing.editedRentAmount && prevF.rentAmount !== undefined && prevF.rentAmount !== '' && existing.rentAmount !== prevF.rentAmount) {
+            existing.rentAmount = prevF.rentAmount;
+            existing.suggestedRentAmount = prevF.rentAmount;
+            periodModified = true;
+          }
+        }
+      });
+
+      if (periodModified) touchedPeriods.push(m.name);
+    });
+
+    return { addedMonths, touchedPeriods };
+  }
+
   function getPreviousMonthName(monthName, state) {
     const parsed = parseMonthYear(monthName);
     if (!parsed) return null;
@@ -350,43 +455,19 @@
       if (!state.periodConfig) state.periodConfig = { activeMonth: 'NOV 2026', enteredJanuary: false };
       if (body.activeMonth !== undefined) {
         state.periodConfig.activeMonth = body.activeMonth.trim();
-        const upper = state.periodConfig.activeMonth.toUpperCase();
-        state.periodConfig.enteredJanuary = upper.includes('JAN') || upper.includes('2027');
+        state.periodConfig.enteredJanuary = isMonthAtLeastJan2027(state.periodConfig.activeMonth);
       }
       if (body.enteredJanuary !== undefined) {
         state.periodConfig.enteredJanuary = Boolean(body.enteredJanuary);
       }
+      if (body.autoRolledTo !== undefined) {
+        state.periodConfig.lastAutoRolledMonth = String(body.autoRolledTo).trim();
+      }
       const isJan = state.periodConfig.enteredJanuary;
 
-      // Auto-copy for newly active return period
+      // Ensure all months & filing records exist up through the active working month
+      const { addedMonths, touchedPeriods } = ensureMonthsAndFilingsThrough(state.periodConfig.activeMonth, state);
       const latestReturnPeriod = getPreviousMonthName(state.periodConfig.activeMonth, state);
-      if (latestReturnPeriod) {
-        if (!state.filings[latestReturnPeriod]) state.filings[latestReturnPeriod] = {};
-        const targetFilings = state.filings[latestReturnPeriod];
-        const prevMonthName = getPreviousMonthName(latestReturnPeriod, state);
-        const prevFilings = (prevMonthName && state.filings[prevMonthName]) ? state.filings[prevMonthName] : null;
-
-        state.clients.forEach(c => {
-          const prevF = prevFilings ? prevFilings[c.id] : null;
-          if (!targetFilings[c.id] || !targetFilings[c.id].editedName) {
-            targetFilings[c.id] = {
-              clientId: c.id,
-              name: (prevF && prevF.name) || c.name,
-              rent: (prevF && prevF.rent !== undefined && prevF.rent !== '') ? prevF.rent : (c.defaultRent || ''),
-              rentAmount: (prevF && prevF.rentAmount !== undefined && prevF.rentAmount !== '') ? prevF.rentAmount : (c.rentAmount || ''),
-              suggestedRentAmount: (prevF && prevF.rentAmount) || c.rentAmount || '',
-              taxableAmount: '',
-              gstr1: (targetFilings[c.id] && targetFilings[c.id].gstr1) || 'Pending',
-              gstr1Arn: (targetFilings[c.id] && targetFilings[c.id].gstr1Arn) || '',
-              gstr1Date: (targetFilings[c.id] && targetFilings[c.id].gstr1Date) || '',
-              gstr3b: (targetFilings[c.id] && targetFilings[c.id].gstr3b) || 'Pending',
-              gstr3bArn: (targetFilings[c.id] && targetFilings[c.id].gstr3bArn) || '',
-              gstr3bDate: (targetFilings[c.id] && targetFilings[c.id].gstr3bDate) || '',
-              remarks: (prevF && prevF.remarks) || c.remarks || ''
-            };
-          }
-        });
-      }
 
       // Quarters availability
       state.qrmpQuarters.forEach(q => {
@@ -439,9 +520,19 @@
 
       await persistState();
       syncPeriodConfig(state.periodConfig);
-      if (latestReturnPeriod && state.filings[latestReturnPeriod]) {
-        syncMonthFilingsBatch(latestReturnPeriod, state.filings[latestReturnPeriod]);
+      if (supabase && addedMonths && addedMonths.length > 0) {
+        try {
+          const monthRows = (state.months || []).map((m, idx) => ({ id: m.id, name: m.name, order_idx: idx }));
+          upsertInChunks('gst_months', monthRows);
+        } catch (_) {}
       }
+      const periodsToSync = new Set(touchedPeriods || []);
+      if (latestReturnPeriod) periodsToSync.add(latestReturnPeriod);
+      periodsToSync.forEach(pName => {
+        if (state.filings[pName]) {
+          syncMonthFilingsBatch(pName, state.filings[pName]);
+        }
+      });
       if (isJan) {
         if (state.qrmpFilings['Q4 (OCT - DEC 2026)']) {
           syncQuarterFilingsBatch('qrmp', 'Q4 (OCT - DEC 2026)', state.qrmpFilings['Q4 (OCT - DEC 2026)']);

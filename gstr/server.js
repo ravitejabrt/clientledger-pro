@@ -129,6 +129,104 @@ function isMonthBefore(str1, str2) {
   return false;
 }
 
+function getNextCalendarMonthName(monthName) {
+  const parsed = parseMonthYear(monthName);
+  if (!parsed) return null;
+  const nextMIdx = parsed.monthIndex === 11 ? 0 : parsed.monthIndex + 1;
+  const nextYear = parsed.monthIndex === 11 ? parsed.year + 1 : parsed.year;
+  return `${MONTH_NAMES[nextMIdx]} ${nextYear}`;
+}
+
+function isMonthAtLeastJan2027(monthName) {
+  const parsed = parseMonthYear(monthName);
+  return Boolean(parsed && (parsed.year > 2027 || (parsed.year === 2027 && parsed.monthIndex >= 0)));
+}
+
+function formatDueMonthTag(monthIndex, year) {
+  const m = MONTH_NAMES[monthIndex];
+  return `${m.charAt(0)}${m.slice(1).toLowerCase()}-${year}`;
+}
+
+function ensureMonthsAndFilingsThrough(targetWorkingMonth, db) {
+  const targetParsed = parseMonthYear(targetWorkingMonth);
+  if (!targetParsed) return;
+  if (!Array.isArray(db.months)) db.months = [];
+  if (!db.filings) db.filings = {};
+
+  // Ensure chronological months exist up through targetWorkingMonth
+  let cursor = { monthIndex: 3, year: 2026 }; // Start from APR 2026
+  const targetOrdinal = targetParsed.year * 12 + targetParsed.monthIndex;
+
+  while (cursor.year * 12 + cursor.monthIndex <= targetOrdinal) {
+    const mName = `${MONTH_NAMES[cursor.monthIndex]} ${cursor.year}`;
+    const exists = db.months.some(m => {
+      const p = parseMonthYear(m.name);
+      return p && p.monthIndex === cursor.monthIndex && p.year === cursor.year;
+    });
+    if (!exists) {
+      const nextMIdx = cursor.monthIndex === 11 ? 0 : cursor.monthIndex + 1;
+      const nextYear = cursor.monthIndex === 11 ? cursor.year + 1 : cursor.year;
+      const dueTag = formatDueMonthTag(nextMIdx, nextYear);
+      db.months.push({
+        id: mName,
+        name: mName,
+        title: `${FULL_MONTHS[cursor.monthIndex]} ${cursor.year}`,
+        g1Due: `11-${dueTag}`,
+        g3bDue: `20-${dueTag}`
+      });
+    }
+    const nextMIdx = cursor.monthIndex === 11 ? 0 : cursor.monthIndex + 1;
+    const nextYear = cursor.monthIndex === 11 ? cursor.year + 1 : cursor.year;
+    cursor = { monthIndex: nextMIdx, year: nextYear };
+  }
+
+  // Sort months chronologically
+  db.months.sort((a, b) => {
+    const pa = parseMonthYear(a.name);
+    const pb = parseMonthYear(b.name);
+    if (!pa || !pb) return 0;
+    return (pa.year * 12 + pa.monthIndex) - (pb.year * 12 + pb.monthIndex);
+  });
+
+  // Sequentially ensure filing records exist for every return period strictly before targetWorkingMonth
+  const returnPeriods = db.months.filter(m => isMonthBefore(m.name, targetWorkingMonth));
+  returnPeriods.forEach(m => {
+    const prevMonthName = getPreviousMonthName(m.name, db);
+    const prevFilings = (prevMonthName && db.filings[prevMonthName]) ? db.filings[prevMonthName] : null;
+    if (!db.filings[m.name]) db.filings[m.name] = {};
+    const targetFilings = db.filings[m.name];
+
+    (db.clients || []).forEach(c => {
+      const prevF = prevFilings ? prevFilings[c.id] : null;
+      const existing = targetFilings[c.id];
+      if (!existing) {
+        targetFilings[c.id] = {
+          clientId: c.id,
+          name: (prevF && prevF.name) || c.name,
+          rent: (prevF && prevF.rent !== undefined && prevF.rent !== '') ? prevF.rent : (c.defaultRent || ''),
+          rentAmount: (prevF && prevF.rentAmount !== undefined && prevF.rentAmount !== '') ? prevF.rentAmount : (c.rentAmount || ''),
+          suggestedRentAmount: (prevF && prevF.rentAmount) || c.rentAmount || '',
+          taxableAmount: '',
+          gstr1: 'Pending',
+          gstr1Arn: '',
+          gstr1Date: '',
+          gstr3b: 'Pending',
+          gstr3bArn: '',
+          gstr3bDate: '',
+          remarks: (prevF && prevF.remarks) || c.remarks || ''
+        };
+      } else if (prevF) {
+        if (!existing.editedName && prevF.name) existing.name = prevF.name;
+        if (!existing.editedRent && prevF.rent !== undefined && prevF.rent !== '') existing.rent = prevF.rent;
+        if (!existing.editedRentAmount && prevF.rentAmount !== undefined && prevF.rentAmount !== '') {
+          existing.rentAmount = prevF.rentAmount;
+          existing.suggestedRentAmount = prevF.rentAmount;
+        }
+      }
+    });
+  });
+}
+
 function getPreviousMonthName(monthName, db) {
   const parsed = parseMonthYear(monthName);
   if (parsed) {
@@ -815,49 +913,21 @@ async function handleRequest(req, res, pathname, parsedUrl) {
 
       if (body.activeMonth !== undefined) {
         db.periodConfig.activeMonth = body.activeMonth.trim();
-        const upper = db.periodConfig.activeMonth.toUpperCase();
-        if (upper.includes('JAN') || upper.includes('2027')) {
-          db.periodConfig.enteredJanuary = true;
-        } else {
-          db.periodConfig.enteredJanuary = false;
-        }
+        db.periodConfig.enteredJanuary = isMonthAtLeastJan2027(db.periodConfig.activeMonth);
       }
 
       if (body.enteredJanuary !== undefined) {
         db.periodConfig.enteredJanuary = Boolean(body.enteredJanuary);
       }
 
+      if (body.autoRolledTo !== undefined) {
+        db.periodConfig.lastAutoRolledMonth = String(body.autoRolledTo).trim();
+      }
+
       const isJan = db.periodConfig.enteredJanuary;
 
-      // Ensure filing records exist and are auto-copied for the newly active return period
-      const latestReturnPeriod = getPreviousMonthName(db.periodConfig.activeMonth, db);
-      if (latestReturnPeriod) {
-        if (!db.filings[latestReturnPeriod]) db.filings[latestReturnPeriod] = {};
-        const targetFilings = db.filings[latestReturnPeriod];
-        const prevMonthName = getPreviousMonthName(latestReturnPeriod, db);
-        const prevFilings = (prevMonthName && db.filings[prevMonthName]) ? db.filings[prevMonthName] : null;
-
-        db.clients.forEach(c => {
-          const prevF = prevFilings ? prevFilings[c.id] : null;
-          if (!targetFilings[c.id] || !targetFilings[c.id].editedName) {
-            targetFilings[c.id] = {
-              clientId: c.id,
-              name: (prevF && prevF.name) || c.name,
-              rent: (prevF && prevF.rent !== undefined && prevF.rent !== '') ? prevF.rent : (c.defaultRent || ''),
-              rentAmount: (prevF && prevF.rentAmount !== undefined && prevF.rentAmount !== '') ? prevF.rentAmount : (c.rentAmount || ''),
-              suggestedRentAmount: (prevF && prevF.rentAmount) || c.rentAmount || '',
-              taxableAmount: '',
-              gstr1: (targetFilings[c.id] && targetFilings[c.id].gstr1) || 'Pending',
-              gstr1Arn: (targetFilings[c.id] && targetFilings[c.id].gstr1Arn) || '',
-              gstr1Date: (targetFilings[c.id] && targetFilings[c.id].gstr1Date) || '',
-              gstr3b: (targetFilings[c.id] && targetFilings[c.id].gstr3b) || 'Pending',
-              gstr3bArn: (targetFilings[c.id] && targetFilings[c.id].gstr3bArn) || '',
-              gstr3bDate: (targetFilings[c.id] && targetFilings[c.id].gstr3bDate) || '',
-              remarks: (prevF && prevF.remarks) || c.remarks || ''
-            };
-          }
-        });
-      }
+      // Ensure all months & filing records exist up through the active working month
+      ensureMonthsAndFilingsThrough(db.periodConfig.activeMonth, db);
 
       // Update quarters isAvailable state
       db.qrmpQuarters.forEach(q => {
