@@ -222,12 +222,13 @@ async function handleRequest(req, res, pathname, parsedUrl) {
     if (!parsedUrl) {
       parsedUrl = url.parse(req.url, true);
     }
-    if (!pathname) {
-      const rawPathname = decodeURIComponent(parsedUrl.pathname || '/');
-      pathname = (rawPathname.length > 1 && rawPathname.endsWith('/')) 
-        ? rawPathname.slice(0, -1) 
-        : rawPathname;
-    }
+    let rawPathname = pathname || parsedUrl.pathname || '/';
+    try {
+      rawPathname = decodeURIComponent(rawPathname);
+    } catch (_) {}
+    pathname = (rawPathname.length > 1 && rawPathname.endsWith('/'))
+      ? rawPathname.slice(0, -1)
+      : rawPathname;
     const method = req.method;
 
   // Handle CORS preflight
@@ -609,7 +610,7 @@ async function handleRequest(req, res, pathname, parsedUrl) {
 
   // POST /api/filings/:month/bulk - Bulk update status
   if (method === 'POST' && pathname.startsWith('/api/filings/') && pathname.endsWith('/bulk')) {
-    const month = pathname.replace('/api/filings/', '').replace('/bulk', '').trim();
+    const month = decodeURIComponent(pathname.replace('/api/filings/', '').replace('/bulk', '').trim());
     try {
       const body = await parseBody(req);
       const { clientIds, updates } = body;

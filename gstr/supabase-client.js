@@ -573,6 +573,38 @@
       return { success: true, updated: current };
     }
 
+    // 5b. POST /api/filings/:month/bulk
+    if (method === 'POST' && pathname.startsWith('/api/filings/') && pathname.endsWith('/bulk')) {
+      const month = decodeURIComponent(pathname.replace('/api/filings/', '').replace('/bulk', '').trim());
+      const { clientIds, updates } = body || {};
+      if (!Array.isArray(clientIds) || !updates) {
+        throw new Error('clientIds array and updates object required');
+      }
+      if (!state.filings[month]) state.filings[month] = {};
+      const updatedMap = {};
+
+      clientIds.forEach(cId => {
+        const current = state.filings[month][cId] || { clientId: cId };
+        if (updates.rent !== undefined) { current.rent = updates.rent; current.editedRent = true; }
+        if (updates.rentAmount !== undefined) { current.rentAmount = updates.rentAmount.toString().replace(/[^0-9]/g, ''); current.editedRentAmount = true; }
+        if (updates.taxableAmount !== undefined) { current.taxableAmount = updates.taxableAmount.toString().replace(/[^0-9]/g, ''); }
+        if (updates.gstr1 !== undefined) current.gstr1 = updates.gstr1;
+        if (updates.gstr1Arn !== undefined) current.gstr1Arn = updates.gstr1Arn;
+        if (updates.gstr1Date !== undefined) current.gstr1Date = updates.gstr1Date;
+        if (updates.gstr3b !== undefined) current.gstr3b = updates.gstr3b;
+        if (updates.gstr3bArn !== undefined) current.gstr3bArn = updates.gstr3bArn;
+        if (updates.gstr3bDate !== undefined) current.gstr3bDate = updates.gstr3bDate;
+        if (updates.remarks !== undefined) current.remarks = updates.remarks;
+        if (updates.name !== undefined) { current.name = updates.name.trim(); current.editedName = true; }
+        state.filings[month][cId] = current;
+        updatedMap[cId] = current;
+      });
+
+      await persistState();
+      syncMonthFilingsBatch(month, updatedMap);
+      return { success: true, count: clientIds.length };
+    }
+
     // 6. POST /api/filings/:month/copy-from-previous
     if (method === 'POST' && pathname.includes('/copy-from-previous')) {
       const month = decodeURIComponent(pathname.replace('/api/filings/', '').replace('/copy-from-previous', '').trim());

@@ -13,6 +13,8 @@
   let allFilings = [];
   let filteredFilings = [];
   let selectedIds = new Set();
+  let bulkFilingClientIds = null;
+  let bulkFilingSkippedCount = 0;
   let currentRentFilter = 'ALL';
   let currentStatusFilter = 'ALL';
   let searchQuery = '';
@@ -66,6 +68,8 @@
   const selectAllCheckbox = document.getElementById('selectAllCheckbox');
   const bulkActionsBar = document.getElementById('bulkActionsBar');
   const bulkSelectedCount = document.getElementById('bulkSelectedCount');
+  const btnBulkMarkG1 = document.getElementById('btnBulkMarkG1');
+  const btnBulkMarkG3b = document.getElementById('btnBulkMarkG3b');
   const btnMonthlyCards = document.getElementById('btnMonthlyCards');
   const btnMonthlyTable = document.getElementById('btnMonthlyTable');
 
@@ -746,6 +750,30 @@
       }
     } catch (err) {
       showToast('Failed to save update: ' + err.message);
+    }
+    return false;
+  }
+
+  async function bulkUpdateFilings(clientIds, updates) {
+    if (!Array.isArray(clientIds) || clientIds.length === 0) return false;
+    try {
+      const data = await apiFetch(`/api/filings/${encodeURIComponent(currentMonth)}/bulk`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ clientIds, updates })
+      });
+      if (data && data.success) {
+        const idSet = new Set(clientIds);
+        allFilings.forEach(item => {
+          if (idSet.has(item.id)) {
+            Object.assign(item, updates);
+          }
+        });
+        updateKpis();
+        return true;
+      }
+    } catch (err) {
+      showToast('Failed to save bulk update: ' + err.message);
     }
     return false;
   }
@@ -1895,6 +1923,12 @@
 
   // --- FILING DATE MODAL ---
   function openDateModal(clientId, returnType, scheme = 'monthly') {
+    bulkFilingClientIds = null;
+    bulkFilingSkippedCount = 0;
+    const arnInput = document.getElementById('filingDateArnField');
+    const arnGroup = arnInput ? arnInput.closest('.form-group') : null;
+    if (arnGroup) arnGroup.style.display = 'block';
+
     let item = null;
     let title = '';
     let badge = '';
@@ -1968,6 +2002,39 @@
 
     const revertBtn = document.getElementById('btnRevertToPending');
     revertBtn.style.display = isCurrentlyFiled ? 'block' : 'none';
+
+    modalFilingDate.style.display = 'flex';
+  }
+
+  function openBulkDateModal(returnType, eligibleItems, skippedCount = 0) {
+    if (!Array.isArray(eligibleItems) || eligibleItems.length === 0) return;
+    bulkFilingClientIds = eligibleItems.map(f => f.id);
+    bulkFilingSkippedCount = skippedCount;
+
+    const isG1 = returnType === 'gstr1';
+    const badge = isG1 ? 'GSTR-1' : 'GSTR-3B';
+    const count = eligibleItems.length;
+    const shopSummary = skippedCount > 0
+      ? `${count} eligible shop${count === 1 ? '' : 's'} (${skippedCount} skipped — GSTR-1 pending)`
+      : `${count} selected shop${count === 1 ? '' : 's'}`;
+
+    document.getElementById('filingDateClientId').value = '__BULK__';
+    document.getElementById('filingDateReturnType').value = returnType;
+    document.getElementById('filingDateScheme').value = 'monthly';
+    document.getElementById('filingDateModalTitle').textContent = `Bulk Mark ${badge} as Filed`;
+    document.getElementById('filingDateReturnBadge').textContent = badge;
+    document.getElementById('filingDateShopName').textContent = shopSummary;
+
+    document.getElementById('filingDateField').value = getTodayDateString();
+    const arnInput = document.getElementById('filingDateArnField');
+    if (arnInput) {
+      arnInput.value = '';
+      const arnGroup = arnInput.closest('.form-group');
+      if (arnGroup) arnGroup.style.display = 'none';
+    }
+
+    const revertBtn = document.getElementById('btnRevertToPending');
+    if (revertBtn) revertBtn.style.display = 'none';
 
     modalFilingDate.style.display = 'flex';
   }
@@ -2385,6 +2452,34 @@
       });
       updateBulkBar();
     });
+
+    if (btnBulkMarkG1) {
+      btnBulkMarkG1.addEventListener('click', () => {
+        const selectedItems = allFilings.filter(f => selectedIds.has(f.id));
+        if (selectedItems.length === 0) {
+          showToast('Please select at least one shop first.');
+          return;
+        }
+        openBulkDateModal('gstr1', selectedItems, 0);
+      });
+    }
+
+    if (btnBulkMarkG3b) {
+      btnBulkMarkG3b.addEventListener('click', () => {
+        const selectedItems = allFilings.filter(f => selectedIds.has(f.id));
+        if (selectedItems.length === 0) {
+          showToast('Please select at least one shop first.');
+          return;
+        }
+        const eligibleItems = selectedItems.filter(f => f.gstr1 === 'Filed');
+        const skippedCount = selectedItems.length - eligibleItems.length;
+        if (eligibleItems.length === 0) {
+          showToast('⚠️ GSTR-1 must be filed before you can mark GSTR-3B as Filed!');
+          return;
+        }
+        openBulkDateModal('gstr3b', eligibleItems, skippedCount);
+      });
+    }
 
     // ==========================================
     // QRMP TABLE & CARDS EVENTS (M1, M2, M3 Compulsory, Q3B)
@@ -3253,6 +3348,41 @@
       const scheme = document.getElementById('filingDateScheme').value || 'monthly';
       const filingDate = document.getElementById('filingDateField').value;
       const arn = document.getElementById('filingDateArnField').value.trim();
+
+      if (clientId === '__BULK__' && Array.isArray(bulkFilingClientIds) && bulkFilingClientIds.length > 0) {
+        const updates = returnType === 'gstr1'
+          ? { gstr1: 'Filed', gstr1Date: filingDate }
+          : { gstr3b: 'Filed', gstr3bDate: filingDate };
+        const confirmBtn = document.getElementById('btnConfirmFilingDate');
+        const prevBtnText = confirmBtn ? confirmBtn.textContent : '';
+        if (confirmBtn) {
+          confirmBtn.disabled = true;
+          confirmBtn.textContent = 'Saving...';
+        }
+        try {
+          const targetIds = bulkFilingClientIds.slice();
+          const skippedCount = bulkFilingSkippedCount;
+          const ok = await bulkUpdateFilings(targetIds, updates);
+          if (ok) {
+            bulkFilingClientIds = null;
+            bulkFilingSkippedCount = 0;
+            selectedIds.clear();
+            updateBulkBar();
+            applyFiltersAndRender();
+            await fetchMonths();
+            modalFilingDate.style.display = 'none';
+            const label = returnType === 'gstr1' ? 'GSTR-1' : 'GSTR-3B';
+            const skipNote = skippedCount > 0 ? ` (${skippedCount} skipped — GSTR-1 pending)` : '';
+            showToast(`✓ Marked ${label} as Filed for ${targetIds.length} shop${targetIds.length === 1 ? '' : 's'} on ${filingDate}${skipNote}!`);
+          }
+        } finally {
+          if (confirmBtn) {
+            confirmBtn.disabled = false;
+            confirmBtn.textContent = prevBtnText || '✓ Confirm Filed';
+          }
+        }
+        return;
+      }
 
       const updates = {};
       if (scheme === 'monthly') {
