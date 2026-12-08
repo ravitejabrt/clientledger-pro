@@ -7846,6 +7846,15 @@ WHERE id = 'main_store';`;
     get activeExpenseId() {
       return state.activeExpenseId;
     },
+    getBusinessProfile() {
+      const s = state.settings || {};
+      return {
+        businessName: (s.businessName || '').trim(),
+        businessAddress: (s.businessAddress || '').trim(),
+        businessPhone: (s.businessPhone || '').trim(),
+        businessEmail: (s.businessEmail || '').trim(),
+      };
+    },
   };
 
   // Run on DOM ready
