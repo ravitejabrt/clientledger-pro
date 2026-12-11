@@ -970,7 +970,11 @@
         if (f.rent !== currentRentFilter) return false;
       }
 
-      if (currentStatusFilter === 'PENDING') {
+      if (currentStatusFilter === 'PENDING_G1') {
+        if (f.gstr1 === 'Filed') return false;
+      } else if (currentStatusFilter === 'PENDING_G3B') {
+        if (f.gstr3b === 'Filed') return false;
+      } else if (currentStatusFilter === 'PENDING') {
         if (f.gstr1 === 'Filed' && f.gstr3b === 'Filed') return false;
       } else if (currentStatusFilter === 'FILED') {
         if (f.gstr1 !== 'Filed' || f.gstr3b !== 'Filed') return false;
