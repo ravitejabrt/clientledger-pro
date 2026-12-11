@@ -338,8 +338,10 @@
 
     // Listen for realtime cloud updates from Supabase (phone/tablet sync)
     if (window.BRT_SUPABASE) {
-      window.BRT_SUPABASE.onRemoteUpdate(async () => {
-        showToast('⚡ Live cloud update synced from another device!');
+      window.BRT_SUPABASE.onRemoteUpdate(async (_remoteState, opts) => {
+        if (!(opts && opts.silent)) {
+          showToast('⚡ Live cloud update synced from another device!');
+        }
         if (currentScheme === 'monthly') await fetchFilings(currentMonth);
         else if (currentScheme === 'qrmp') await fetchQrmpFilings(currentQrmpQuarter);
         else if (currentScheme === 'composition') await fetchCompositionFilings(currentCompositionQuarter);
@@ -356,9 +358,8 @@
         renderPeriodDropdown();
         await fetchFilings(currentMonth);
       }
-      // Pre-fetch QRMP and Composition quarters in the background
-      await fetchQrmpQuarters();
-      await fetchCompositionQuarters();
+      // Pre-fetch QRMP and Composition quarters in parallel in the background
+      Promise.all([fetchQrmpQuarters(), fetchCompositionQuarters()]).catch(() => {});
     }
 
     // Automatically roll over when tab regains focus or crosses into a new calendar month
@@ -3320,21 +3321,6 @@
 
         try {
           if (schemeVal === 'monthly') {
-            const data = await apiFetch(`/api/clients/${encodeURIComponent(clientId)}`, {
-              method: 'PUT',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ 
-                name: newName, 
-                user: newUser, 
-                gst: newGst, 
-                defaultRent: newRentStatus, 
-                rentAmount: newRentAmt,
-                taxableAmount: newTaxAmt
-              })
-            });
-            if (!data || !data.success) {
-              throw new Error((data && data.error) || 'Failed to update shop details');
-            }
             const filingUpdated = await updateFiling(clientId, {
               name: newName,
               user: newUser,
@@ -3357,21 +3343,6 @@
             applyFiltersAndRender();
             updateKpis();
           } else if (schemeVal === 'qrmp') {
-            const data = await apiFetch(`/api/qrmp/clients/${encodeURIComponent(clientId)}`, {
-              method: 'PUT',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ 
-                name: newName, 
-                user: newUser, 
-                gst: newGst,
-                defaultRent: newRentStatus,
-                rentAmount: newRentAmt,
-                taxableAmount: newTaxAmt
-              })
-            });
-            if (!data || !data.success) {
-              throw new Error((data && data.error) || 'Failed to update QRMP shop details');
-            }
             const filingUpdated = await updateQrmpFiling(clientId, { 
               name: newName,
               user: newUser,
@@ -3393,20 +3364,6 @@
             applyQrmpFiltersAndRender();
             updateQrmpKpis();
           } else if (schemeVal === 'composition') {
-            const data = await apiFetch(`/api/composition/clients/${encodeURIComponent(clientId)}`, {
-              method: 'PUT',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ 
-                name: newName, 
-                user: newUser, 
-                gst: newGst,
-                defaultRent: newRentStatus,
-                rentAmount: newRentAmt
-              })
-            });
-            if (!data || !data.success) {
-              throw new Error((data && data.error) || 'Failed to update Composition shop details');
-            }
             const filingUpdated = await updateCompositionFiling(clientId, { 
               name: newName,
               user: newUser,

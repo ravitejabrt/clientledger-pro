@@ -699,8 +699,14 @@ async function handleRequest(req, res, pathname, parsedUrl) {
         const c = db.clients.find(x => x.id === clientId);
         if (c) {
           if (body.name !== undefined) c.name = current.name;
+          if (body.user !== undefined) c.user = String(body.user).trim();
+          if (body.gst !== undefined) c.gst = String(body.gst).trim().toUpperCase();
           if (body.rent !== undefined) c.defaultRent = current.rent;
-          if (body.rentAmount !== undefined) c.rentAmount = current.rentAmount;
+          if (body.rentAmount !== undefined) {
+            c.rentAmount = current.rentAmount;
+            c.suggestedRentAmount = current.rentAmount;
+          }
+          if (body.taxableAmount !== undefined) c.taxableAmount = current.taxableAmount;
         }
 
         // Forward-propagate to subsequent months if not custom-overridden

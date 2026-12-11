@@ -908,8 +908,13 @@ WHERE id = 'main_store';`;
     }
   }
 
+  let phpSaveUnavailable = false;
+  let cloudSyncInFlight = null;
+  let cloudSyncQueued = false;
+  let cloudSyncLastResult = null;
+
   async function saveSettingsToServer() {
-    if (!window.location.protocol.startsWith('http')) return;
+    if (phpSaveUnavailable || !window.location.protocol.startsWith('http')) return;
     try {
       const payload = {
         clients: state.clients || [],
@@ -917,13 +922,17 @@ WHERE id = 'main_store';`;
         lastModified: Date.now(),
         version: 1,
       };
-      await fetch('api.php?action=save', {
+      const res = await fetch('api.php?action=save', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
+      if (!res.ok) {
+        phpSaveUnavailable = true;
+      }
     } catch (e) {
-      // Offline or static host - ignore
+      // Offline or static host - stop retrying dead PHP endpoint
+      phpSaveUnavailable = true;
     }
   }
 
@@ -1070,9 +1079,9 @@ WHERE id = 'main_store';`;
         // 4. Remote is newer or equal timestamp
         const shouldPull = Boolean(
           options.forcePull ||
-          !hasCompletedInitialSync ||
           (state.clients.length === 0 && remoteClients.length > 0) ||
-          remoteTime >= localTime
+          remoteTime > localTime ||
+          (!hasCompletedInitialSync && remoteTime !== localTime)
         );
 
         if (shouldPull) {
@@ -1086,7 +1095,6 @@ WHERE id = 'main_store';`;
           await syncToCloud({ force: true });
           hasCompletedInitialSync = true;
         } else {
-          applyCloudData(remoteData, 'Supabase');
           hasCompletedInitialSync = true;
         }
       } else {
@@ -1160,15 +1168,7 @@ WHERE id = 'main_store';`;
     else if (state.activeView === 'payments') renderPaymentsView();
   }
 
-  async function syncToCloud(options = {}) {
-    const sb = getSupabaseClient();
-
-    // If it is not connecting to database, then there should not be any data sync
-    if (!sb) {
-      updateSyncIndicator(false, 'Supabase Not Connected');
-      return { success: false, provider: 'none', error: 'Supabase database is not connected' };
-    }
-
+  async function performCloudUpsert(sb, options = {}) {
     // CRITICAL SAFETY SHIELD: Never overwrite remote database clients with an empty array
     // unless the user specifically and explicitly clicked "Clear All Data" (options.allowEmpty === true).
     if ((!state.clients || state.clients.length === 0) && !options.allowEmpty) {
@@ -1227,6 +1227,36 @@ WHERE id = 'main_store';`;
       console.warn('Supabase syncToCloud exception:', err);
       updateSyncIndicator(false, 'Supabase Offline ⚠️');
       return { success: false, provider: 'supabase', error: err.message || 'Offline' };
+    }
+  }
+
+  async function syncToCloud(options = {}) {
+    const sb = getSupabaseClient();
+
+    // If it is not connecting to database, then there should not be any data sync
+    if (!sb) {
+      updateSyncIndicator(false, 'Supabase Not Connected');
+      return { success: false, provider: 'none', error: 'Supabase database is not connected' };
+    }
+
+    if (cloudSyncInFlight) {
+      cloudSyncQueued = true;
+      await cloudSyncInFlight;
+      return cloudSyncLastResult;
+    }
+
+    cloudSyncInFlight = (async () => {
+      do {
+        cloudSyncQueued = false;
+        cloudSyncLastResult = await performCloudUpsert(sb, options);
+      } while (cloudSyncQueued);
+      return cloudSyncLastResult;
+    })();
+
+    try {
+      return await cloudSyncInFlight;
+    } finally {
+      cloudSyncInFlight = null;
     }
   }
 

@@ -19,6 +19,8 @@
   let cachedState = null;
   let isConnected = false;
   let connectPromise = null;
+  let persistInFlight = null;
+  let persistQueued = false;
   let lastLocalPersistAt = 0;
   let lastLocalUpdatedAt = '';
   let onRemoteUpdateCallback = null;
@@ -335,29 +337,37 @@
       }
 
       if (data && data.data && data.data.clients && data.data.clients.length > 0) {
+        const prevUpdatedAt = (() => { try { return localStorage.getItem('brt_remote_updated_at') || ''; } catch (_) { return ''; } })();
+        const hadWarmCache = Boolean(cachedState);
         cachedState = data.data;
         try {
           localStorage.setItem('brt_app_state_backup', JSON.stringify(cachedState));
+          if (data.updated_at) localStorage.setItem('brt_remote_updated_at', data.updated_at);
           localStorage.setItem('brt_last_synced_at', new Date().toISOString());
         } catch (e) {}
         isConnected = true;
         console.log('[Supabase] Connected to live cloud database! Loaded ' + cachedState.clients.length + ' monthly clients.');
+        if (hadWarmCache && data.updated_at && data.updated_at !== prevUpdatedAt && typeof onRemoteUpdateCallback === 'function') {
+          onRemoteUpdateCallback(cachedState, { silent: true });
+        }
       } else {
         // Table exists but is empty: auto-seed from master fallback dataset with 100% data
         console.log('[Supabase] Database table empty or unseeded. Seeding 148 clients & 1,468 records...');
         const fallbackState = getFallbackInitialState();
-        await supabase.from('brt_app_state').upsert({ id: 'live', data: fallbackState, updated_at: new Date().toISOString() });
+        const nowIso = new Date().toISOString();
+        await supabase.from('brt_app_state').upsert({ id: 'live', data: fallbackState, updated_at: nowIso });
         cachedState = fallbackState;
         try {
           localStorage.setItem('brt_app_state_backup', JSON.stringify(cachedState));
-          localStorage.setItem('brt_last_synced_at', new Date().toISOString());
+          localStorage.setItem('brt_remote_updated_at', nowIso);
+          localStorage.setItem('brt_last_synced_at', nowIso);
         } catch (e) {}
         isConnected = true;
       }
 
       updateUiBadge(true, true);
       setupRealtimeSubscription();
-      setTimeout(checkAndAutoSeedRelationalTables, 500);
+      setTimeout(checkAndAutoSeedRelationalTables, 2500);
       return true;
     })();
     try {
@@ -408,19 +418,8 @@
   }
 
   // --- STATE PERSISTENCE ---
-  async function persistState() {
-    if (!cachedState) return;
-
-    // 1. Always update local browser cache immediately (offline & page reload safeguard)
-    try {
-      localStorage.setItem('brt_app_state_backup', JSON.stringify(cachedState));
-      localStorage.setItem('brt_last_saved_at', new Date().toISOString());
-    } catch (e) {
-      console.warn('[LocalStorage] Could not write backup:', e);
-    }
-
-    // 2. Persist to Supabase brt_app_state
-    if (!supabase) return;
+  async function flushPersistToSupabase() {
+    if (!supabase || !cachedState) return;
     const nowIso = new Date().toISOString();
     lastLocalPersistAt = Date.now();
     lastLocalUpdatedAt = nowIso;
@@ -436,14 +435,59 @@
       throw new Error(`Cloud database save error: ${error.message}`);
     }
     try {
+      localStorage.setItem('brt_remote_updated_at', nowIso);
       localStorage.setItem('brt_last_synced_at', nowIso);
     } catch (_) {}
+  }
+
+  async function persistState() {
+    if (!cachedState) return;
+
+    // 1. Always update local browser cache immediately (offline & page reload safeguard)
+    try {
+      localStorage.setItem('brt_app_state_backup', JSON.stringify(cachedState));
+      localStorage.setItem('brt_last_saved_at', new Date().toISOString());
+    } catch (e) {
+      console.warn('[LocalStorage] Could not write backup:', e);
+    }
+
+    // 2. Persist to Supabase brt_app_state with single-flight coalescing
+    if (!supabase) return;
+    if (persistInFlight) {
+      persistQueued = true;
+      await persistInFlight;
+      return;
+    }
+
+    persistInFlight = (async () => {
+      do {
+        persistQueued = false;
+        await flushPersistToSupabase();
+      } while (persistQueued);
+    })();
+
+    try {
+      await persistInFlight;
+    } finally {
+      persistInFlight = null;
+    }
   }
 
   // --- API ROUTE INTERCEPTOR ---
   // Mirrors exact server.js behavior directly in the browser!
   async function handleApiRequest(endpoint, options = {}) {
-    if (connectPromise) {
+    if (!cachedState) {
+      try {
+        const stored = localStorage.getItem('brt_app_state_backup');
+        if (stored) {
+          const parsed = JSON.parse(stored);
+          if (parsed && parsed.clients && parsed.clients.length > 0) {
+            cachedState = parsed;
+          }
+        }
+      } catch (_) {}
+    }
+    if (!cachedState && connectPromise) {
       try { await connectPromise; } catch (_) {}
     }
     if (!cachedState) {
@@ -670,7 +714,7 @@
         };
       });
 
-      if (isUpdated) await persistState();
+      if (isUpdated) persistState().catch(() => {});
       list.sort((a, b) => a.sno - b.sno);
       return { month, copiedFrom: prevMonthName, filings: list };
     }
@@ -712,6 +756,7 @@
           mc.rentAmount = current.rentAmount;
           mc.suggestedRentAmount = current.rentAmount;
         }
+        if (body.taxableAmount !== undefined) mc.taxableAmount = current.taxableAmount;
       }
 
       // Forward-propagate to subsequent months if not custom-overridden
@@ -869,7 +914,7 @@
         };
       });
 
-      if (isUpdated) await persistState();
+      if (isUpdated) persistState().catch(() => {});
       list.sort((a, b) => a.sno - b.sno);
       return { quarter, copiedFrom: prevQuarterName, filings: list };
     }
@@ -989,7 +1034,7 @@
         };
       });
 
-      if (isUpdated) await persistState();
+      if (isUpdated) persistState().catch(() => {});
       list.sort((a, b) => a.sno - b.sno);
       return { quarter, copiedFrom: prevQuarterName, filings: list };
     }
@@ -1303,19 +1348,22 @@
 
 
   // --- BATCH SYNC TO RELATIONAL TABLES ---
-  async function upsertInChunks(table, rows, chunkSize = 100) {
+  async function upsertInChunks(table, rows, chunkSize = 200) {
     if (!supabase || !rows || rows.length === 0) return;
+    const tasks = [];
     for (let i = 0; i < rows.length; i += chunkSize) {
       const chunk = rows.slice(i, i + chunkSize);
-      try {
-        const { error } = await supabase.from(table).upsert(chunk);
-        if (error) {
-          console.warn('[Supabase Sync] Warning on table ' + table + ':', error.message);
-        }
-      } catch (err) {
-        console.warn('[Supabase Sync] Exception on table ' + table + ':', err);
-      }
+      tasks.push(
+        supabase.from(table).upsert(chunk).then(({ error }) => {
+          if (error) {
+            console.warn('[Supabase Sync] Warning on table ' + table + ':', error.message);
+          }
+        }).catch((err) => {
+          console.warn('[Supabase Sync] Exception on table ' + table + ':', err);
+        })
+      );
     }
+    await Promise.all(tasks);
   }
 
   async function syncAllToRelationalTables(onProgress) {
@@ -1323,191 +1371,107 @@
     if (!cachedState) throw new Error('No state loaded to sync.');
 
     const state = cachedState;
-    if (typeof onProgress === 'function') onProgress('Preparing master data...', 5);
+    if (typeof onProgress === 'function') onProgress('Syncing all tables in parallel...', 15);
 
-    // 1. Period Config
-    try {
-      await supabase.from('gst_period_config').upsert({
-        id: 'config',
-        active_month: state.periodConfig?.activeMonth || 'NOV 2026',
-        entered_january: Boolean(state.periodConfig?.enteredJanuary),
-        updated_at: new Date().toISOString()
-      });
-    } catch (_) {}
-
-    // 2. Months
-    const monthRows = (state.months || []).map((m, idx) => ({
-      id: m.id,
-      name: m.name,
-      order_idx: idx
-    }));
-    await upsertInChunks('gst_months', monthRows);
-
-    // 3. QRMP Quarters
+    const monthRows = (state.months || []).map((m, idx) => ({ id: m.id, name: m.name, order_idx: idx }));
     const qrmpQRows = (state.qrmpQuarters || []).map((q, idx) => ({
-      id: q.id,
-      name: q.name,
-      quarter: q.quarter || '',
-      year: q.year || '',
-      is_available: q.isAvailable !== false,
-      order_idx: idx
+      id: q.id, name: q.name, quarter: q.quarter || '', year: q.year || '', is_available: q.isAvailable !== false, order_idx: idx
     }));
-    await upsertInChunks('gst_qrmp_quarters', qrmpQRows);
-
-    // 4. Composition Quarters
     const compQRows = (state.compositionQuarters || []).map((q, idx) => ({
-      id: q.id,
-      name: q.name,
-      quarter: q.quarter || '',
-      year: q.year || '',
-      is_available: q.isAvailable !== false,
-      order_idx: idx
+      id: q.id, name: q.name, quarter: q.quarter || '', year: q.year || '', is_available: q.isAvailable !== false, order_idx: idx
     }));
-    await upsertInChunks('gst_composition_quarters', compQRows);
-
-    if (typeof onProgress === 'function') onProgress('Syncing 63 Monthly Shops...', 25);
-    // 5. Monthly Clients
     const monthlyClientRows = (state.clients || []).map(c => ({
-      id: c.id,
-      sno: c.sno || null,
-      name: c.name,
-      user_name: c.user || '',
-      gstin: c.gst || '',
+      id: c.id, sno: c.sno || null, name: c.name, user_name: c.user || '', gstin: c.gst || '',
       default_rent: c.defaultRent || 'Rent',
       rent_amount: c.rentAmount !== undefined && c.rentAmount !== '' ? parseFloat(c.rentAmount) : null,
       taxable_amount: c.taxableAmount !== undefined && c.taxableAmount !== '' ? parseFloat(c.taxableAmount) : null,
-      remarks: c.remarks || '',
-      updated_at: new Date().toISOString()
+      remarks: c.remarks || '', updated_at: new Date().toISOString()
     }));
-    await upsertInChunks('gst_monthly_clients', monthlyClientRows);
-
-    if (typeof onProgress === 'function') onProgress('Syncing 756 Monthly Filings...', 45);
-    // 6. Monthly Filings
     const monthlyFilingRows = [];
     for (const mName in state.filings || {}) {
       for (const cId in state.filings[mName] || {}) {
         const f = state.filings[mName][cId];
         monthlyFilingRows.push({
-          id: mName + '_' + cId,
-          month_name: mName,
-          client_id: cId,
-          client_name: f.name || '',
+          id: mName + '_' + cId, month_name: mName, client_id: cId, client_name: f.name || '',
           rent: f.rent || '',
           rent_amount: f.rentAmount !== undefined && f.rentAmount !== '' ? parseFloat(f.rentAmount) : null,
           suggested_rent_amount: f.suggestedRentAmount !== undefined && f.suggestedRentAmount !== '' ? parseFloat(f.suggestedRentAmount) : null,
           taxable_amount: f.taxableAmount !== undefined && f.taxableAmount !== '' ? parseFloat(f.taxableAmount) : null,
-          gstr1: f.gstr1 || 'Pending',
-          gstr1_arn: f.gstr1Arn || '',
-          gstr1_date: f.gstr1Date || '',
-          gstr3b: f.gstr3b || 'Pending',
-          gstr3b_arn: f.gstr3bArn || '',
-          gstr3b_date: f.gstr3bDate || '',
-          remarks: f.remarks || '',
-          updated_at: new Date().toISOString()
+          gstr1: f.gstr1 || 'Pending', gstr1_arn: f.gstr1Arn || '', gstr1_date: f.gstr1Date || '',
+          gstr3b: f.gstr3b || 'Pending', gstr3b_arn: f.gstr3bArn || '', gstr3b_date: f.gstr3bDate || '',
+          remarks: f.remarks || '', updated_at: new Date().toISOString()
         });
       }
     }
-    await upsertInChunks('gst_monthly_filings', monthlyFilingRows);
-
-    if (typeof onProgress === 'function') onProgress('Syncing 62 QRMP Companies...', 65);
-    // 7. QRMP Clients
     const qrmpClientRows = (state.qrmpClients || []).map(c => ({
-      id: c.id,
-      sno: c.sno || null,
-      name: c.name,
-      user_name: c.user || '',
-      gstin: c.gst || '',
+      id: c.id, sno: c.sno || null, name: c.name, user_name: c.user || '', gstin: c.gst || '',
       default_rent: c.defaultRent || 'Rent',
       rent_amount: c.rentAmount !== undefined && c.rentAmount !== '' ? parseFloat(c.rentAmount) : null,
       taxable_amount: c.taxableAmount !== undefined && c.taxableAmount !== '' ? parseFloat(c.taxableAmount) : null,
-      remarks: c.remarks || '',
-      updated_at: new Date().toISOString()
+      remarks: c.remarks || '', updated_at: new Date().toISOString()
     }));
-    await upsertInChunks('gst_qrmp_clients', qrmpClientRows);
-
-    if (typeof onProgress === 'function') onProgress('Syncing 620 QRMP Filings...', 80);
-    // 8. QRMP Filings
     const qrmpFilingRows = [];
     for (const qName in state.qrmpFilings || {}) {
       for (const cId in state.qrmpFilings[qName] || {}) {
         const f = state.qrmpFilings[qName][cId];
         qrmpFilingRows.push({
-          id: qName + '_' + cId,
-          quarter_name: qName,
-          client_id: cId,
-          client_name: f.name || '',
+          id: qName + '_' + cId, quarter_name: qName, client_id: cId, client_name: f.name || '',
           rent: f.rent || '',
           rent_amount: f.rentAmount !== undefined && f.rentAmount !== '' ? parseFloat(f.rentAmount) : null,
-          m1_gstr1: f.m1Gstr1 || 'Pending',
-          m1_gstr1_arn: f.m1Gstr1Arn || '',
-          m1_gstr1_date: f.m1Gstr1Date || '',
-          m2_gstr1: f.m2Gstr1 || 'Pending',
-          m2_gstr1_arn: f.m2Gstr1Arn || '',
-          m2_gstr1_date: f.m2Gstr1Date || '',
-          m3_gstr1: f.m3Gstr1 || 'Pending',
-          m3_gstr1_arn: f.m3Gstr1Arn || '',
-          m3_gstr1_date: f.m3Gstr1Date || '',
-          gstr3b: f.gstr3b || 'Pending',
-          gstr3b_arn: f.gstr3bArn || '',
-          gstr3b_date: f.gstr3bDate || '',
+          m1_gstr1: f.m1Gstr1 || 'Pending', m1_gstr1_arn: f.m1Gstr1Arn || '', m1_gstr1_date: f.m1Gstr1Date || '',
+          m2_gstr1: f.m2Gstr1 || 'Pending', m2_gstr1_arn: f.m2Gstr1Arn || '', m2_gstr1_date: f.m2Gstr1Date || '',
+          m3_gstr1: f.m3Gstr1 || 'Pending', m3_gstr1_arn: f.m3Gstr1Arn || '', m3_gstr1_date: f.m3Gstr1Date || '',
+          gstr3b: f.gstr3b || 'Pending', gstr3b_arn: f.gstr3bArn || '', gstr3b_date: f.gstr3bDate || '',
           taxable_amount: f.taxableAmount !== undefined && f.taxableAmount !== '' ? parseFloat(f.taxableAmount) : null,
-          remarks: f.remarks || '',
-          updated_at: new Date().toISOString()
+          remarks: f.remarks || '', updated_at: new Date().toISOString()
         });
       }
     }
-    await upsertInChunks('gst_qrmp_filings', qrmpFilingRows);
-
-    if (typeof onProgress === 'function') onProgress('Syncing 23 Composition Dealers...', 90);
-    // 9. Composition Clients
     const compClientRows = (state.compositionClients || []).map(c => ({
-      id: c.id,
-      sno: c.sno || null,
-      name: c.name,
-      user_name: c.user || '',
-      gstin: c.gst || '',
-      category: c.category || 'Trader',
-      tax_rate: c.taxRate || '1%',
+      id: c.id, sno: c.sno || null, name: c.name, user_name: c.user || '', gstin: c.gst || '',
+      category: c.category || 'Trader', tax_rate: c.taxRate || '1%',
       default_rent: c.defaultRent || 'Rent',
       rent_amount: c.rentAmount !== undefined && c.rentAmount !== '' ? parseFloat(c.rentAmount) : null,
-      remarks: c.remarks || '',
-      updated_at: new Date().toISOString()
+      remarks: c.remarks || '', updated_at: new Date().toISOString()
     }));
-    await upsertInChunks('gst_composition_clients', compClientRows);
-
-    if (typeof onProgress === 'function') onProgress('Syncing 92 Composition Filings...', 96);
-    // 10. Composition Filings
     const compFilingRows = [];
     for (const qName in state.compositionFilings || {}) {
       for (const cId in state.compositionFilings[qName] || {}) {
         const f = state.compositionFilings[qName][cId];
         compFilingRows.push({
-          id: qName + '_' + cId,
-          quarter_name: qName,
-          client_id: cId,
-          client_name: f.name || '',
+          id: qName + '_' + cId, quarter_name: qName, client_id: cId, client_name: f.name || '',
           rent: f.rent || '',
           rent_amount: f.rentAmount !== undefined && f.rentAmount !== '' ? parseFloat(f.rentAmount) : null,
-          user_name: f.user || '',
-          gstin: f.gst || '',
-          category: f.category || 'Trader',
-          tax_rate: f.taxRate || '1%',
-          cmp08: f.cmp08 || 'Pending',
-          cmp08_arn: f.cmp08Arn || '',
-          cmp08_date: f.cmp08Date || '',
-          gstr4: f.gstr4 || 'Pending',
-          gstr4_arn: f.gstr4Arn || '',
-          gstr4_date: f.gstr4Date || '',
+          user_name: f.user || '', gstin: f.gst || '', category: f.category || 'Trader', tax_rate: f.taxRate || '1%',
+          cmp08: f.cmp08 || 'Pending', cmp08_arn: f.cmp08Arn || '', cmp08_date: f.cmp08Date || '',
+          gstr4: f.gstr4 || 'Pending', gstr4_arn: f.gstr4Arn || '', gstr4_date: f.gstr4Date || '',
           taxable_turnover: f.taxableTurnover !== undefined && f.taxableTurnover !== '' ? parseFloat(f.taxableTurnover) : null,
           tax_amount: f.taxAmount !== undefined && f.taxAmount !== '' ? parseFloat(f.taxAmount) : null,
-          remarks: f.remarks || '',
-          updated_at: new Date().toISOString()
+          remarks: f.remarks || '', updated_at: new Date().toISOString()
         });
       }
     }
-    await upsertInChunks('gst_composition_filings', compFilingRows);
 
-    if (typeof onProgress === 'function') onProgress('✓ 100% Complete! All 148 clients & 1,468 filings pushed to Supabase tables.', 100);
+    await Promise.all([
+      supabase.from('gst_period_config').upsert({
+        id: 'config',
+        active_month: state.periodConfig?.activeMonth || 'NOV 2026',
+        entered_january: Boolean(state.periodConfig?.enteredJanuary),
+        updated_at: new Date().toISOString()
+      }).then(() => {}).catch(() => {}),
+      upsertInChunks('gst_months', monthRows),
+      upsertInChunks('gst_qrmp_quarters', qrmpQRows),
+      upsertInChunks('gst_composition_quarters', compQRows),
+      upsertInChunks('gst_monthly_clients', monthlyClientRows),
+      upsertInChunks('gst_monthly_filings', monthlyFilingRows),
+      upsertInChunks('gst_qrmp_clients', qrmpClientRows),
+      upsertInChunks('gst_qrmp_filings', qrmpFilingRows),
+      upsertInChunks('gst_composition_clients', compClientRows),
+      upsertInChunks('gst_composition_filings', compFilingRows)
+    ]);
+
+    try { localStorage.setItem('brt_relational_seeded_count', String((state.clients || []).length)); } catch (_) {}
+    if (typeof onProgress === 'function') onProgress('✓ 100% Complete! All clients & filings pushed to Supabase tables.', 100);
     return true;
   }
 
@@ -1515,15 +1479,20 @@
   async function checkAndAutoSeedRelationalTables() {
     if (!supabase || !cachedState) return;
     try {
+      const clientTarget = (cachedState.clients || []).length || 63;
+      const seededCount = localStorage.getItem('brt_relational_seeded_count');
+      if (seededCount === String(clientTarget)) return;
+
       const { count, error } = await supabase
         .from('gst_monthly_clients')
         .select('id', { count: 'exact', head: true });
 
-      const clientTarget = (cachedState.clients || []).length || 63;
       if (!error && (count === null || count === 0 || count < clientTarget)) {
         console.log('[Supabase Sync] Relational tables empty or incomplete. Running initial auto-sync...');
         await syncAllToRelationalTables();
         console.log('[Supabase Sync] All separate relational tables fully populated!');
+      } else if (!error && count >= clientTarget) {
+        try { localStorage.setItem('brt_relational_seeded_count', String(clientTarget)); } catch (_) {}
       }
     } catch (e) {
       console.warn('[Supabase Sync] Check notice:', e);
@@ -1836,10 +1805,6 @@
     saveCredentials
   };
 
-  // Auto-initialize when DOM is ready
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', init);
-  } else {
-    init();
-  }
+  // Auto-initialize immediately (starts cloud fetch before DOMContentLoaded completes)
+  init();
 })();
