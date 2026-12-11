@@ -234,6 +234,24 @@
     return num.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   }
 
+  // Safely normalize Rent Status to one of the valid dropdown options ('Rent', 'ITC', 'Own')
+  function normalizeRentStatus(val, fallback = 'Rent') {
+    const s = String(val || '').trim().toLowerCase();
+    if (s === 'rent') return 'Rent';
+    if (s === 'itc') return 'ITC';
+    if (s === 'own') return 'Own';
+    return fallback;
+  }
+
+  // Safely format a sanitized decimal string to 2 decimal places (returns '' for empty or invalid like '.')
+  function parseSafe2Dec(val) {
+    const clean = sanitizeDecimalInput(val);
+    if (!clean) return '';
+    const num = parseFloat(clean);
+    if (isNaN(num)) return '';
+    return num.toFixed(2);
+  }
+
   // Sanitize input while typing (allow digits and at most one decimal point with up to 2 decimal places)
   function sanitizeDecimalInput(val) {
     if (!val) return '';
@@ -2164,11 +2182,12 @@
     const rentRow = document.getElementById('editShopInputRentStatus').closest('.form-row');
     if (rentRow) rentRow.style.display = 'flex';
 
-    const rentStatus = item.rent || item.defaultRent || 'Rent';
+    const rawRentStatus = item.rent || item.defaultRent || 'Rent';
+    const rentStatus = normalizeRentStatus(rawRentStatus, 'Rent');
     const rentSelect = document.getElementById('editShopInputRentStatus');
     if (rentSelect) rentSelect.value = rentStatus;
 
-    const rentAmt = item.rentAmount || item.suggestedRentAmount || '';
+    const rentAmt = (rentStatus === 'Rent') ? (item.rentAmount || item.suggestedRentAmount || '') : '';
     const amtInput = document.getElementById('editShopInputRentAmount');
     if (amtInput) amtInput.value = rentAmt ? formatAmount2Dec(rentAmt) : '';
 
@@ -2426,8 +2445,7 @@
 
         if (e.target.classList.contains('taxable-amount-input')) {
           const clientId = e.target.getAttribute('data-id');
-          const cleanVal = sanitizeDecimalInput(e.target.value);
-          const formatted = cleanVal ? parseFloat(cleanVal).toFixed(2) : '';
+          const formatted = parseSafe2Dec(e.target.value);
           e.target.value = formatted;
           await updateFiling(clientId, { taxableAmount: formatted });
           showToast(`Taxable amount saved (${formatted ? '₹ ' + formatted : '₹ 0.00'})`);
@@ -2458,8 +2476,7 @@
       container.addEventListener('blur', async (e) => {
         if (e.target.classList.contains('taxable-amount-input')) {
           const clientId = e.target.getAttribute('data-id');
-          const cleanVal = sanitizeDecimalInput(e.target.value);
-          const formatted = cleanVal ? parseFloat(cleanVal).toFixed(2) : '';
+          const formatted = parseSafe2Dec(e.target.value);
           if (e.target.value !== formatted) {
             e.target.value = formatted;
             await updateFiling(clientId, { taxableAmount: formatted });
@@ -2684,8 +2701,7 @@
 
         if (e.target.classList.contains('qrmp-taxable-amount-input')) {
           const clientId = e.target.getAttribute('data-id');
-          const cleanVal = sanitizeDecimalInput(e.target.value);
-          const formatted = cleanVal ? parseFloat(cleanVal).toFixed(2) : '';
+          const formatted = parseSafe2Dec(e.target.value);
           e.target.value = formatted;
           await updateQrmpFiling(clientId, { taxableAmount: formatted });
           showToast(`Taxable amount saved (${formatted ? '₹ ' + formatted : '₹ 0.00'})`);
@@ -2717,8 +2733,7 @@
       container.addEventListener('blur', async (e) => {
         if (e.target.classList.contains('qrmp-taxable-amount-input')) {
           const clientId = e.target.getAttribute('data-id');
-          const cleanVal = sanitizeDecimalInput(e.target.value);
-          const formatted = cleanVal ? parseFloat(cleanVal).toFixed(2) : '';
+          const formatted = parseSafe2Dec(e.target.value);
           if (e.target.value !== formatted) {
             e.target.value = formatted;
             await updateQrmpFiling(clientId, { taxableAmount: formatted });
@@ -2808,12 +2823,11 @@
 
         if (e.target.classList.contains('comp-turnover-input')) {
           const clientId = e.target.getAttribute('data-id');
-          const cleanVal = sanitizeDecimalInput(e.target.value);
-          const formatted = cleanVal ? parseFloat(cleanVal).toFixed(2) : '';
+          const formatted = parseSafe2Dec(e.target.value);
           e.target.value = formatted;
           const item = allCompositionFilings.find(f => f.id === clientId);
           const rateNum = item && item.taxRate ? (parseFloat(item.taxRate) || 1) : 1;
-          const computedTax = cleanVal ? ((parseFloat(cleanVal) * rateNum) / 100).toFixed(2) : '';
+          const computedTax = formatted ? ((parseFloat(formatted) * rateNum) / 100).toFixed(2) : '';
 
           await updateCompositionFiling(clientId, { 
             taxableTurnover: formatted, 
@@ -2831,8 +2845,7 @@
 
         if (e.target.classList.contains('comp-tax-input')) {
           const clientId = e.target.getAttribute('data-id');
-          const cleanVal = sanitizeDecimalInput(e.target.value);
-          const formatted = cleanVal ? parseFloat(cleanVal).toFixed(2) : '';
+          const formatted = parseSafe2Dec(e.target.value);
           e.target.value = formatted;
           await updateCompositionFiling(clientId, { taxAmount: formatted });
           showToast(`Tax amount saved (${formatted ? '₹ ' + formatted : '₹ 0.00'})`);
@@ -2864,13 +2877,12 @@
       container.addEventListener('blur', async (e) => {
         if (e.target.classList.contains('comp-turnover-input')) {
           const clientId = e.target.getAttribute('data-id');
-          const cleanVal = sanitizeDecimalInput(e.target.value);
-          const formatted = cleanVal ? parseFloat(cleanVal).toFixed(2) : '';
+          const formatted = parseSafe2Dec(e.target.value);
           if (e.target.value !== formatted) {
             e.target.value = formatted;
             const item = allCompositionFilings.find(f => f.id === clientId);
             const rateNum = item && item.taxRate ? (parseFloat(item.taxRate) || 1) : 1;
-            const computedTax = cleanVal ? ((parseFloat(cleanVal) * rateNum) / 100).toFixed(2) : '';
+            const computedTax = formatted ? ((parseFloat(formatted) * rateNum) / 100).toFixed(2) : '';
             await updateCompositionFiling(clientId, { 
               taxableTurnover: formatted, 
               taxAmount: computedTax 
@@ -2885,8 +2897,7 @@
 
         if (e.target.classList.contains('comp-tax-input')) {
           const clientId = e.target.getAttribute('data-id');
-          const cleanVal = sanitizeDecimalInput(e.target.value);
-          const formatted = cleanVal ? parseFloat(cleanVal).toFixed(2) : '';
+          const formatted = parseSafe2Dec(e.target.value);
           if (e.target.value !== formatted) {
             e.target.value = formatted;
             await updateCompositionFiling(clientId, { taxAmount: formatted });
@@ -3212,8 +3223,7 @@
           if (e.target.value !== clean) e.target.value = clean;
         });
         el.addEventListener('blur', (e) => {
-          const clean = sanitizeDecimalInput(e.target.value);
-          e.target.value = clean ? parseFloat(clean).toFixed(2) : '';
+          e.target.value = parseSafe2Dec(e.target.value);
         });
         el.addEventListener('paste', (e) => {
           e.preventDefault();
@@ -3233,12 +3243,10 @@
       const gst = document.getElementById('addGst').value.trim();
       const defaultRent = document.getElementById('addRent') ? document.getElementById('addRent').value : 'Rent';
       const rawRentAmt = document.getElementById('addRentAmount') ? document.getElementById('addRentAmount').value.trim() : '';
-      const cleanRent = sanitizeDecimalInput(rawRentAmt);
-      const rentAmount = cleanRent ? parseFloat(cleanRent).toFixed(2) : '';
+      const rentAmount = parseSafe2Dec(rawRentAmt);
 
       const rawTaxAmt = document.getElementById('addTaxableAmount') ? document.getElementById('addTaxableAmount').value.trim() : '';
-      const cleanTax = sanitizeDecimalInput(rawTaxAmt);
-      const taxableAmount = cleanTax ? parseFloat(cleanTax).toFixed(2) : '';
+      const taxableAmount = parseSafe2Dec(rawTaxAmt);
       const remarks = document.getElementById('addRemarks') ? document.getElementById('addRemarks').value.trim() : '';
 
       try {
@@ -3283,22 +3291,27 @@
         const newName = document.getElementById('editShopInputName').value.trim();
         const newUser = document.getElementById('editShopInputUser').value.trim();
         const newGst = document.getElementById('editShopInputGst').value.trim().toUpperCase();
-        const newRentStatus = document.getElementById('editShopInputRentStatus').value;
+        const newRentStatus = normalizeRentStatus(document.getElementById('editShopInputRentStatus').value, 'Rent');
         const rawRentAmt = (newRentStatus === 'Rent') 
           ? (document.getElementById('editShopInputRentAmount') ? document.getElementById('editShopInputRentAmount').value.trim() : '')
           : '';
-        const cleanRent = sanitizeDecimalInput(rawRentAmt);
-        const newRentAmt = cleanRent ? parseFloat(cleanRent).toFixed(2) : '';
+        const newRentAmt = parseSafe2Dec(rawRentAmt);
 
         const rawTaxAmt = document.getElementById('editShopInputTaxableAmount')
           ? document.getElementById('editShopInputTaxableAmount').value.trim()
           : '';
-        const cleanTax = sanitizeDecimalInput(rawTaxAmt);
-        const newTaxAmt = cleanTax ? parseFloat(cleanTax).toFixed(2) : '';
+        const newTaxAmt = parseSafe2Dec(rawTaxAmt);
 
         if (!newName) {
           showToast('Please enter a valid company/shop name.');
           return;
+        }
+
+        const saveBtn = document.getElementById('btnSaveShopName');
+        const prevBtnText = saveBtn ? saveBtn.textContent : 'Save Details';
+        if (saveBtn) {
+          saveBtn.disabled = true;
+          saveBtn.textContent = 'Saving...';
         }
 
         try {
@@ -3315,17 +3328,30 @@
                 taxableAmount: newTaxAmt
               })
             });
-            if (data.success) {
-              await updateFiling(clientId, { name: newName, rent: newRentStatus, rentAmount: newRentAmt, taxableAmount: newTaxAmt });
-              allFilings.forEach(f => {
-                if (f.id === clientId) {
-                  f.name = newName; f.user = newUser; f.gst = newGst;
-                  f.rent = newRentStatus; f.defaultRent = newRentStatus;
-                  f.rentAmount = newRentAmt; f.taxableAmount = newTaxAmt;
-                }
-              });
-              applyFiltersAndRender();
+            if (!data || !data.success) {
+              throw new Error((data && data.error) || 'Failed to update shop details');
             }
+            const filingUpdated = await updateFiling(clientId, {
+              name: newName,
+              user: newUser,
+              gst: newGst,
+              rent: newRentStatus,
+              rentAmount: newRentAmt,
+              taxableAmount: newTaxAmt
+            });
+            if (!filingUpdated) {
+              throw new Error('Could not update monthly filing record');
+            }
+            allFilings.forEach(f => {
+              if (String(f.id) === String(clientId)) {
+                f.name = newName; f.user = newUser; f.gst = newGst;
+                f.rent = newRentStatus; f.defaultRent = newRentStatus;
+                f.rentAmount = newRentAmt; f.suggestedRentAmount = newRentAmt;
+                f.taxableAmount = newTaxAmt;
+              }
+            });
+            applyFiltersAndRender();
+            updateKpis();
           } else if (schemeVal === 'qrmp') {
             const data = await apiFetch(`/api/qrmp/clients/${encodeURIComponent(clientId)}`, {
               method: 'PUT',
@@ -3335,25 +3361,33 @@
                 user: newUser, 
                 gst: newGst,
                 defaultRent: newRentStatus,
-                rentAmount: newRentAmt
+                rentAmount: newRentAmt,
+                taxableAmount: newTaxAmt
               })
             });
-            if (data.success) {
-              await updateQrmpFiling(clientId, { 
-                name: newName,
-                rent: newRentStatus, 
-                rentAmount: newRentAmt, 
-                taxableAmount: newTaxAmt 
-              });
-              allQrmpFilings.forEach(f => {
-                if (f.id === clientId) {
-                  f.name = newName; f.user = newUser; f.gst = newGst;
-                  f.rent = newRentStatus; f.defaultRent = newRentStatus;
-                  f.rentAmount = newRentAmt; f.taxableAmount = newTaxAmt;
-                }
-              });
-              applyQrmpFiltersAndRender();
+            if (!data || !data.success) {
+              throw new Error((data && data.error) || 'Failed to update QRMP shop details');
             }
+            const filingUpdated = await updateQrmpFiling(clientId, { 
+              name: newName,
+              user: newUser,
+              gst: newGst,
+              rent: newRentStatus, 
+              rentAmount: newRentAmt, 
+              taxableAmount: newTaxAmt 
+            });
+            if (!filingUpdated) {
+              throw new Error('Could not update QRMP filing record');
+            }
+            allQrmpFilings.forEach(f => {
+              if (String(f.id) === String(clientId)) {
+                f.name = newName; f.user = newUser; f.gst = newGst;
+                f.rent = newRentStatus; f.defaultRent = newRentStatus;
+                f.rentAmount = newRentAmt; f.taxableAmount = newTaxAmt;
+              }
+            });
+            applyQrmpFiltersAndRender();
+            updateQrmpKpis();
           } else if (schemeVal === 'composition') {
             const data = await apiFetch(`/api/composition/clients/${encodeURIComponent(clientId)}`, {
               method: 'PUT',
@@ -3366,28 +3400,33 @@
                 rentAmount: newRentAmt
               })
             });
-            if (data.success) {
-              await updateCompositionFiling(clientId, { 
-                name: newName,
-                user: newUser,
-                gst: newGst,
-                rent: newRentStatus,
-                rentAmount: newRentAmt,
-                taxableTurnover: newTaxAmt 
-              });
-              allCompositionFilings.forEach(f => {
-                if (f.id === clientId) {
-                  f.name = newName; 
-                  f.user = newUser; 
-                  f.gst = newGst; 
-                  f.rent = newRentStatus;
-                  f.defaultRent = newRentStatus;
-                  f.rentAmount = newRentAmt;
-                  f.taxableTurnover = newTaxAmt;
-                }
-              });
-              applyCompositionFiltersAndRender();
+            if (!data || !data.success) {
+              throw new Error((data && data.error) || 'Failed to update Composition shop details');
             }
+            const filingUpdated = await updateCompositionFiling(clientId, { 
+              name: newName,
+              user: newUser,
+              gst: newGst,
+              rent: newRentStatus,
+              rentAmount: newRentAmt,
+              taxableTurnover: newTaxAmt 
+            });
+            if (!filingUpdated) {
+              throw new Error('Could not update Composition filing record');
+            }
+            allCompositionFilings.forEach(f => {
+              if (String(f.id) === String(clientId)) {
+                f.name = newName; 
+                f.user = newUser; 
+                f.gst = newGst; 
+                f.rent = newRentStatus;
+                f.defaultRent = newRentStatus;
+                f.rentAmount = newRentAmt;
+                f.taxableTurnover = newTaxAmt;
+              }
+            });
+            applyCompositionFiltersAndRender();
+            updateCompositionKpis();
           }
 
           const modal = document.getElementById('modalEditShopName');
@@ -3395,6 +3434,11 @@
           showToast(`Updated details for "${newName}"`);
         } catch (err) {
           showToast('Failed to save details: ' + err.message);
+        } finally {
+          if (saveBtn) {
+            saveBtn.disabled = false;
+            saveBtn.textContent = prevBtnText;
+          }
         }
       });
     }

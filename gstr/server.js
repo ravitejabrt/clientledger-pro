@@ -97,6 +97,30 @@ function sendError(res, statusCode, message) {
   sendJson(res, statusCode, { error: message });
 }
 
+function sanitizeAmount(val) {
+  if (val === null || val === undefined) return '';
+  let clean = String(val).replace(/[^0-9.]/g, '');
+  if (!clean) return '';
+  const parts = clean.split('.');
+  if (parts.length > 2) {
+    clean = parts[0] + '.' + parts.slice(1).join('');
+  }
+  const finalParts = clean.split('.');
+  if (finalParts.length === 2) {
+    clean = finalParts[0] + '.' + finalParts[1].slice(0, 2);
+  }
+  if (clean === '.' || isNaN(parseFloat(clean))) return '';
+  return clean;
+}
+
+function safeDecode(val) {
+  try {
+    return decodeURIComponent(val);
+  } catch (_) {
+    return val;
+  }
+}
+
 // --- CALENDAR & QUARTER RESOLUTION HELPERS ---
 const MONTH_NAMES = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
 const FULL_MONTHS = ['JANUARY', 'FEBRUARY', 'MARCH', 'APRIL', 'MAY', 'JUNE', 'JULY', 'AUGUST', 'SEPTEMBER', 'OCTOBER', 'NOVEMBER', 'DECEMBER'];
@@ -555,13 +579,13 @@ async function handleRequest(req, res, pathname, parsedUrl) {
               isUpdated = true;
             }
           }
-          if (prevF.rent !== undefined && prevF.rent !== '' && (!f.editedRent || !f.rent)) {
+          if (prevF.rent !== undefined && prevF.rent !== '' && !f.editedRent) {
             if (f.rent !== prevF.rent) {
               f.rent = prevF.rent;
               isUpdated = true;
             }
           }
-          if (prevF.rentAmount !== undefined && prevF.rentAmount !== '' && (!f.editedRentAmount || !f.rentAmount)) {
+          if (prevF.rentAmount !== undefined && prevF.rentAmount !== '' && !f.editedRentAmount && f.rent !== 'Own' && f.rent !== 'ITC') {
             if (f.rentAmount !== prevF.rentAmount) {
               f.rentAmount = prevF.rentAmount;
               f.suggestedRentAmount = prevF.rentAmount;
@@ -579,7 +603,7 @@ async function handleRequest(req, res, pathname, parsedUrl) {
         gst: c.gst,
         rent: f.rent !== undefined ? f.rent : (c.defaultRent || ''),
         rentAmount: f.rentAmount !== undefined ? f.rentAmount : (c.rentAmount || ''),
-        suggestedRentAmount: f.suggestedRentAmount || f.rentAmount || c.rentAmount || '',
+        suggestedRentAmount: f.editedRentAmount ? (f.rentAmount || '') : (f.suggestedRentAmount || f.rentAmount || c.rentAmount || ''),
         taxableAmount: f.taxableAmount !== undefined ? f.taxableAmount : (c.taxableAmount || ''),
         gstr1: f.gstr1 || 'Pending',
         gstr1Arn: f.gstr1Arn || '',
@@ -637,8 +661,8 @@ async function handleRequest(req, res, pathname, parsedUrl) {
   if (method === 'PUT' && pathname.startsWith('/api/filings/')) {
     const parts = pathname.replace('/api/filings/', '').split('/');
     if (parts.length >= 2) {
-      const month = decodeURIComponent(parts[0]);
-      const clientId = decodeURIComponent(parts[1]);
+      const month = safeDecode(parts[0]);
+      const clientId = safeDecode(parts[1]);
       try {
         const body = await parseBody(req);
         const db = readDb();
@@ -656,11 +680,11 @@ async function handleRequest(req, res, pathname, parsedUrl) {
           current.editedRent = true;
         }
         if (body.rentAmount !== undefined) {
-          current.rentAmount = body.rentAmount.toString().replace(/[^0-9]/g, '');
+          current.rentAmount = sanitizeAmount(body.rentAmount);
           current.suggestedRentAmount = current.rentAmount;
           current.editedRentAmount = true;
         }
-        if (body.taxableAmount !== undefined) current.taxableAmount = body.taxableAmount.toString().replace(/[^0-9]/g, '');
+        if (body.taxableAmount !== undefined) current.taxableAmount = sanitizeAmount(body.taxableAmount);
         if (body.gstr1 !== undefined) current.gstr1 = body.gstr1;
         if (body.gstr1Arn !== undefined) current.gstr1Arn = body.gstr1Arn;
         if (body.gstr1Date !== undefined) current.gstr1Date = body.gstr1Date;
@@ -747,8 +771,8 @@ async function handleRequest(req, res, pathname, parsedUrl) {
 
       const db = readDb();
       const nextSno = db.clients.reduce((max, c) => Math.max(max, c.sno || 0), 0) + 1;
-      const cleanRentAmount = (rentAmount || '').toString().replace(/[^0-9]/g, '');
-      const cleanTaxableAmount = (body.taxableAmount || '').toString().replace(/[^0-9]/g, '');
+      const cleanRentAmount = sanitizeAmount(rentAmount);
+      const cleanTaxableAmount = sanitizeAmount(body.taxableAmount);
       const newClient = {
         id: 'c' + Date.now(),
         sno: nextSno,
@@ -804,12 +828,12 @@ async function handleRequest(req, res, pathname, parsedUrl) {
       if (body.gst !== undefined) c.gst = body.gst.trim().toUpperCase();
       if (body.defaultRent !== undefined) c.defaultRent = body.defaultRent;
       if (body.rentAmount !== undefined) {
-        c.rentAmount = body.rentAmount.toString().replace(/[^0-9]/g, '');
+        c.rentAmount = sanitizeAmount(body.rentAmount);
         c.suggestedRentAmount = c.rentAmount;
         // Update in filings
-        Object.keys(db.filings).forEach(m => {
-          if (db.filings[m][id]) {
-            if (db.filings[m][id].rent === 'Rent' || !db.filings[m][id].rentAmount) {
+        Object.keys(db.filings || {}).forEach(m => {
+          if (db.filings[m] && db.filings[m][id]) {
+            if (db.filings[m][id].rent === 'Rent' || !db.filings[m][id].rentAmount || c.rentAmount === '') {
               db.filings[m][id].rentAmount = c.rentAmount;
             }
             db.filings[m][id].suggestedRentAmount = c.rentAmount;
@@ -818,7 +842,7 @@ async function handleRequest(req, res, pathname, parsedUrl) {
       }
       if (body.remarks !== undefined) c.remarks = body.remarks.trim();
       if (body.taxableAmount !== undefined) {
-        c.taxableAmount = body.taxableAmount.toString().replace(/[^0-9]/g, '');
+        c.taxableAmount = sanitizeAmount(body.taxableAmount);
       }
 
       writeDb(db);
@@ -1293,8 +1317,8 @@ async function handleRequest(req, res, pathname, parsedUrl) {
   if (method === 'PUT' && pathname.startsWith('/api/qrmp/filings/')) {
     const parts = pathname.replace('/api/qrmp/filings/', '').split('/');
     if (parts.length >= 2) {
-      const quarter = decodeURIComponent(parts[0]);
-      const clientId = decodeURIComponent(parts[1]);
+      const quarter = safeDecode(parts[0]);
+      const clientId = safeDecode(parts[1]);
       try {
         const body = await parseBody(req);
         const db = readDb();
@@ -1310,7 +1334,7 @@ async function handleRequest(req, res, pathname, parsedUrl) {
           current.editedRent = true;
         }
         if (body.rentAmount !== undefined) {
-          current.rentAmount = body.rentAmount.toString().replace(/[^0-9]/g, '');
+          current.rentAmount = sanitizeAmount(body.rentAmount);
           current.editedRentAmount = true;
         }
         if (body.user !== undefined) {
@@ -1351,7 +1375,7 @@ async function handleRequest(req, res, pathname, parsedUrl) {
         if (body.gstr3bArn !== undefined) current.gstr3bArn = body.gstr3bArn;
         if (body.gstr3bDate !== undefined) current.gstr3bDate = body.gstr3bDate;
 
-        if (body.taxableAmount !== undefined) current.taxableAmount = body.taxableAmount.toString().replace(/[^0-9]/g, '');
+        if (body.taxableAmount !== undefined) current.taxableAmount = sanitizeAmount(body.taxableAmount);
         if (body.remarks !== undefined) current.remarks = body.remarks;
 
         db.qrmpFilings[quarter][clientId] = current;
@@ -1408,7 +1432,7 @@ async function handleRequest(req, res, pathname, parsedUrl) {
         user: (user || '').trim(),
         gst: (gst || '').trim().toUpperCase(),
         defaultRent: defaultRent || 'Rent',
-        rentAmount: (rentAmount || '').toString().replace(/[^0-9]/g, ''),
+        rentAmount: sanitizeAmount(rentAmount),
         remarks: (remarks || '').trim()
       };
 
@@ -1430,7 +1454,7 @@ async function handleRequest(req, res, pathname, parsedUrl) {
           gstr3b: 'Pending',
           gstr3bArn: '',
           gstr3bDate: '',
-          taxableAmount: (taxableAmount || '').toString().replace(/[^0-9]/g, ''),
+          taxableAmount: sanitizeAmount(taxableAmount),
           remarks: newClient.remarks
         };
       });
@@ -1456,7 +1480,8 @@ async function handleRequest(req, res, pathname, parsedUrl) {
       if (body.user !== undefined) c.user = body.user.trim();
       if (body.gst !== undefined) c.gst = body.gst.trim().toUpperCase();
       if (body.defaultRent !== undefined) c.defaultRent = body.defaultRent;
-      if (body.rentAmount !== undefined) c.rentAmount = body.rentAmount.toString().replace(/[^0-9]/g, '');
+      if (body.rentAmount !== undefined) c.rentAmount = sanitizeAmount(body.rentAmount);
+      if (body.taxableAmount !== undefined) c.taxableAmount = sanitizeAmount(body.taxableAmount);
       if (body.remarks !== undefined) c.remarks = body.remarks.trim();
 
       writeDb(db);
@@ -1688,8 +1713,8 @@ async function handleRequest(req, res, pathname, parsedUrl) {
   if (method === 'PUT' && pathname.startsWith('/api/composition/filings/')) {
     const parts = pathname.replace('/api/composition/filings/', '').split('/');
     if (parts.length >= 2) {
-      const quarter = decodeURIComponent(parts[0]);
-      const clientId = decodeURIComponent(parts[1]);
+      const quarter = safeDecode(parts[0]);
+      const clientId = safeDecode(parts[1]);
       try {
         const body = await parseBody(req);
         const db = readDb();
@@ -1705,7 +1730,7 @@ async function handleRequest(req, res, pathname, parsedUrl) {
           current.editedRent = true;
         }
         if (body.rentAmount !== undefined) {
-          current.rentAmount = body.rentAmount.toString().replace(/[^0-9]/g, '');
+          current.rentAmount = sanitizeAmount(body.rentAmount);
           current.editedRentAmount = true;
         }
         if (body.user !== undefined) {
@@ -1726,11 +1751,11 @@ async function handleRequest(req, res, pathname, parsedUrl) {
         if (body.gstr4Arn !== undefined) current.gstr4Arn = body.gstr4Arn;
 
         if (body.taxableTurnover !== undefined) {
-          current.taxableTurnover = body.taxableTurnover.toString().replace(/[^0-9]/g, '');
+          current.taxableTurnover = sanitizeAmount(body.taxableTurnover);
         }
         if (body.taxRate !== undefined) current.taxRate = body.taxRate;
         if (body.taxAmount !== undefined) {
-          current.taxAmount = body.taxAmount.toString().replace(/[^0-9]/g, '');
+          current.taxAmount = sanitizeAmount(body.taxAmount);
         }
         if (body.remarks !== undefined) current.remarks = body.remarks;
 
@@ -1831,6 +1856,8 @@ async function handleRequest(req, res, pathname, parsedUrl) {
       if (body.name !== undefined) c.name = body.name.trim();
       if (body.user !== undefined) c.user = body.user.trim();
       if (body.gst !== undefined) c.gst = body.gst.trim().toUpperCase();
+      if (body.defaultRent !== undefined) c.defaultRent = body.defaultRent;
+      if (body.rentAmount !== undefined) c.rentAmount = sanitizeAmount(body.rentAmount);
       if (body.taxRate !== undefined) c.taxRate = body.taxRate;
       if (body.category !== undefined) c.category = body.category;
       if (body.remarks !== undefined) c.remarks = body.remarks.trim();
