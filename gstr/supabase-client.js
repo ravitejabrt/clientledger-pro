@@ -14,6 +14,7 @@
 (function () {
   'use strict';
 
+  const CLIENT_INSTANCE_ID = 'inst_' + Math.random().toString(36).slice(2, 10) + '_' + Date.now();
   let supabase = null;
   let realtimeChannel = null;
   let cachedState = null;
@@ -21,8 +22,12 @@
   let connectPromise = null;
   let persistInFlight = null;
   let persistQueued = false;
+  let pendingMutators = [];
+  let hasUnreconciledFullSave = false;
   let lastLocalPersistAt = 0;
   let lastLocalUpdatedAt = '';
+  let lastKnownRemoteUpdatedAt = '';
+  let syncPollInterval = null;
   let onRemoteUpdateCallback = null;
 
   // Sanitize monetary/numeric input while preserving up to 2 decimal places
@@ -350,6 +355,7 @@
         const prevUpdatedAt = (() => { try { return localStorage.getItem('brt_remote_updated_at') || ''; } catch (_) { return ''; } })();
         const hadWarmCache = Boolean(cachedState);
         cachedState = data.data;
+        lastKnownRemoteUpdatedAt = data.updated_at || '';
         try {
           localStorage.setItem('brt_app_state_backup', JSON.stringify(cachedState));
           if (data.updated_at) localStorage.setItem('brt_remote_updated_at', data.updated_at);
@@ -365,8 +371,10 @@
         console.log('[Supabase] Database table empty or unseeded. Seeding 148 clients & 1,468 records...');
         const fallbackState = getFallbackInitialState();
         const nowIso = new Date().toISOString();
+        fallbackState.__lastUpdatedBy = CLIENT_INSTANCE_ID;
         await supabase.from('brt_app_state').upsert({ id: 'live', data: fallbackState, updated_at: nowIso });
         cachedState = fallbackState;
+        lastKnownRemoteUpdatedAt = nowIso;
         try {
           localStorage.setItem('brt_app_state_backup', JSON.stringify(cachedState));
           localStorage.setItem('brt_remote_updated_at', nowIso);
@@ -377,6 +385,7 @@
 
       updateUiBadge(true, true);
       setupRealtimeSubscription();
+      startBackgroundSyncPoll();
       setTimeout(checkAndAutoSeedRelationalTables, 2500);
       return true;
     })();
@@ -399,6 +408,60 @@
     });
   }
 
+  async function pullLatestIfRemoteNewer(silent = true) {
+    if (!supabase || !isConnected || persistInFlight) return false;
+    try {
+      const { data: meta, error: metaErr } = await supabase
+        .from('brt_app_state')
+        .select('updated_at')
+        .eq('id', 'live')
+        .maybeSingle();
+      if (metaErr || !meta || !meta.updated_at) return false;
+      if (lastKnownRemoteUpdatedAt && meta.updated_at === lastKnownRemoteUpdatedAt) return false;
+
+      const { data: fullRow, error: fullErr } = await supabase
+        .from('brt_app_state')
+        .select('data, updated_at')
+        .eq('id', 'live')
+        .maybeSingle();
+      if (fullErr || !fullRow || !fullRow.data) return false;
+      if (persistInFlight) return false;
+
+      cachedState = fullRow.data;
+      lastKnownRemoteUpdatedAt = fullRow.updated_at || meta.updated_at;
+      try {
+        localStorage.setItem('brt_app_state_backup', JSON.stringify(cachedState));
+        localStorage.setItem('brt_remote_updated_at', lastKnownRemoteUpdatedAt);
+        localStorage.setItem('brt_last_synced_at', new Date().toISOString());
+      } catch (_) {}
+      if (typeof onRemoteUpdateCallback === 'function') {
+        onRemoteUpdateCallback(cachedState, { silent });
+      }
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function startBackgroundSyncPoll() {
+    if (syncPollInterval) return;
+    syncPollInterval = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      pullLatestIfRemoteNewer(true);
+    }, 8000);
+
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) pullLatestIfRemoteNewer(true);
+      });
+    }
+    if (typeof window !== 'undefined') {
+      window.addEventListener('focus', () => {
+        pullLatestIfRemoteNewer(true);
+      });
+    }
+  }
+
   function setupRealtimeSubscription() {
     if (!supabase || realtimeChannel) return;
 
@@ -410,12 +473,21 @@
         (payload) => {
           if (payload && payload.new && payload.new.data) {
             const incomingUpdatedAt = payload.new.updated_at || '';
-            const isSelfEcho = (lastLocalUpdatedAt && incomingUpdatedAt === lastLocalUpdatedAt) || (Date.now() - lastLocalPersistAt < 2500);
+            const incomingBy = payload.new.data.__lastUpdatedBy || '';
+            const isSelfEcho =
+              (incomingBy && incomingBy === CLIENT_INSTANCE_ID && lastLocalUpdatedAt && incomingUpdatedAt === lastLocalUpdatedAt) ||
+              (!incomingBy && lastLocalUpdatedAt && incomingUpdatedAt === lastLocalUpdatedAt);
             if (isSelfEcho) {
               return;
             }
             console.log('[Supabase Realtime] Remote update received from cloud!');
             cachedState = payload.new.data;
+            lastKnownRemoteUpdatedAt = incomingUpdatedAt || lastKnownRemoteUpdatedAt;
+            try {
+              localStorage.setItem('brt_app_state_backup', JSON.stringify(cachedState));
+              if (incomingUpdatedAt) localStorage.setItem('brt_remote_updated_at', incomingUpdatedAt);
+              localStorage.setItem('brt_last_synced_at', new Date().toISOString());
+            } catch (_) {}
             if (typeof onRemoteUpdateCallback === 'function') {
               onRemoteUpdateCallback(cachedState);
             }
@@ -424,15 +496,61 @@
       )
       .subscribe((status) => {
         console.log('[Supabase Realtime] Channel status:', status);
+        if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+          setTimeout(() => {
+            if (realtimeChannel && supabase) {
+              try { supabase.removeChannel(realtimeChannel); } catch (_) {}
+              realtimeChannel = null;
+              setupRealtimeSubscription();
+            }
+          }, 3000);
+        }
       });
   }
 
   // --- STATE PERSISTENCE ---
   async function flushPersistToSupabase() {
     if (!supabase || !cachedState) return;
+    const batchMutators = pendingMutators.splice(0, pendingMutators.length);
+    const fullSaveRequested = hasUnreconciledFullSave;
+    hasUnreconciledFullSave = false;
+
+    // Concurrent-safe merge: if another system saved to brt_app_state since our last sync,
+    // pull the other system's latest state and replay our pending row edits on top.
+    if (!fullSaveRequested && batchMutators.length > 0 && lastKnownRemoteUpdatedAt) {
+      try {
+        const { data: meta } = await supabase
+          .from('brt_app_state')
+          .select('updated_at')
+          .eq('id', 'live')
+          .maybeSingle();
+        if (meta && meta.updated_at && meta.updated_at !== lastKnownRemoteUpdatedAt) {
+          const { data: remoteRow } = await supabase
+            .from('brt_app_state')
+            .select('data, updated_at')
+            .eq('id', 'live')
+            .maybeSingle();
+          if (remoteRow && remoteRow.data) {
+            const mergedState = remoteRow.data;
+            batchMutators.forEach(fn => {
+              try { fn(mergedState); } catch (e) { console.warn('[Merge] Mutator replay notice:', e); }
+            });
+            cachedState = mergedState;
+            if (typeof onRemoteUpdateCallback === 'function') {
+              onRemoteUpdateCallback(cachedState, { silent: true });
+            }
+          }
+        }
+      } catch (mergeErr) {
+        console.warn('[Supabase Sync] Concurrent merge check notice:', mergeErr);
+      }
+    }
+
     const nowIso = new Date().toISOString();
     lastLocalPersistAt = Date.now();
     lastLocalUpdatedAt = nowIso;
+    cachedState.__lastUpdatedBy = CLIENT_INSTANCE_ID;
+
     const { error } = await supabase
       .from('brt_app_state')
       .upsert({
@@ -444,14 +562,21 @@
       console.error('[Supabase] Save error:', error);
       throw new Error(`Cloud database save error: ${error.message}`);
     }
+    lastKnownRemoteUpdatedAt = nowIso;
     try {
+      localStorage.setItem('brt_app_state_backup', JSON.stringify(cachedState));
       localStorage.setItem('brt_remote_updated_at', nowIso);
       localStorage.setItem('brt_last_synced_at', nowIso);
     } catch (_) {}
   }
 
-  async function persistState() {
+  async function persistState(mutatorFn) {
     if (!cachedState) return;
+    if (typeof mutatorFn === 'function') {
+      pendingMutators.push(mutatorFn);
+    } else {
+      hasUnreconciledFullSave = true;
+    }
 
     // 1. Always update local browser cache immediately (offline & page reload safeguard)
     try {
@@ -481,6 +606,163 @@
     } finally {
       persistInFlight = null;
     }
+  }
+
+  // --- CONCURRENT-SAFE MUTATION HELPERS ---
+  function applyMonthlyFilingPatch(targetState, month, clientId, patchBody) {
+    if (!targetState.filings) targetState.filings = {};
+    if (!targetState.filings[month]) targetState.filings[month] = {};
+    const current = targetState.filings[month][clientId] || { clientId };
+
+    if (patchBody.rent !== undefined) { current.rent = patchBody.rent; current.editedRent = true; }
+    if (patchBody.rentAmount !== undefined) {
+      current.rentAmount = sanitizeAmount(patchBody.rentAmount);
+      current.suggestedRentAmount = current.rentAmount;
+      current.editedRentAmount = true;
+    }
+    if (patchBody.taxableAmount !== undefined) { current.taxableAmount = sanitizeAmount(patchBody.taxableAmount); }
+    if (patchBody.taxAmount !== undefined) { current.taxAmount = sanitizeAmount(patchBody.taxAmount); }
+    if (patchBody.gstr1 !== undefined) current.gstr1 = patchBody.gstr1;
+    if (patchBody.gstr1Arn !== undefined) current.gstr1Arn = patchBody.gstr1Arn;
+    if (patchBody.gstr1Date !== undefined) current.gstr1Date = patchBody.gstr1Date;
+    if (patchBody.gstr3b !== undefined) current.gstr3b = patchBody.gstr3b;
+    if (patchBody.gstr3bArn !== undefined) current.gstr3bArn = patchBody.gstr3bArn;
+    if (patchBody.gstr3bDate !== undefined) current.gstr3bDate = patchBody.gstr3bDate;
+    if (patchBody.remarks !== undefined) current.remarks = patchBody.remarks;
+    if (patchBody.name !== undefined) { current.name = patchBody.name.trim(); current.editedName = true; }
+
+    targetState.filings[month][clientId] = current;
+
+    const mc = (targetState.clients || []).find(x => String(x.id) === String(clientId));
+    if (mc) {
+      if (patchBody.name !== undefined) mc.name = current.name;
+      if (patchBody.user !== undefined) mc.user = String(patchBody.user).trim();
+      if (patchBody.gst !== undefined) mc.gst = String(patchBody.gst).trim().toUpperCase();
+      if (patchBody.rent !== undefined) mc.defaultRent = current.rent;
+      if (patchBody.rentAmount !== undefined) {
+        mc.rentAmount = current.rentAmount;
+        mc.suggestedRentAmount = current.rentAmount;
+      }
+      if (patchBody.taxableAmount !== undefined) mc.taxableAmount = current.taxableAmount;
+      if (patchBody.taxAmount !== undefined) mc.taxAmount = current.taxAmount;
+    }
+
+    const curParsed = parseMonthYear(month);
+    if (curParsed && Array.isArray(targetState.months)) {
+      targetState.months.forEach(m => {
+        const mParsed = parseMonthYear(m.name);
+        if (mParsed && (mParsed.year > curParsed.year || (mParsed.year === curParsed.year && mParsed.monthIndex > curParsed.monthIndex))) {
+          if (targetState.filings[m.name] && targetState.filings[m.name][clientId]) {
+            const futF = targetState.filings[m.name][clientId];
+            if (patchBody.name !== undefined && !futF.editedName) futF.name = current.name;
+            if (patchBody.rent !== undefined && !futF.editedRent) futF.rent = current.rent;
+            if (patchBody.rentAmount !== undefined && !futF.editedRentAmount) {
+              futF.rentAmount = current.rentAmount;
+              futF.suggestedRentAmount = current.rentAmount;
+            }
+          }
+        }
+      });
+    }
+    return { current, mc };
+  }
+
+  function applyMonthlyBulkPatch(targetState, month, clientIds, updates) {
+    if (!targetState.filings) targetState.filings = {};
+    if (!targetState.filings[month]) targetState.filings[month] = {};
+    const updatedMap = {};
+    clientIds.forEach(cId => {
+      const current = targetState.filings[month][cId] || { clientId: cId };
+      if (updates.rent !== undefined) { current.rent = updates.rent; current.editedRent = true; }
+      if (updates.rentAmount !== undefined) {
+        current.rentAmount = sanitizeAmount(updates.rentAmount);
+        current.suggestedRentAmount = current.rentAmount;
+        current.editedRentAmount = true;
+      }
+      if (updates.taxableAmount !== undefined) { current.taxableAmount = sanitizeAmount(updates.taxableAmount); }
+      if (updates.taxAmount !== undefined) { current.taxAmount = sanitizeAmount(updates.taxAmount); }
+      if (updates.gstr1 !== undefined) current.gstr1 = updates.gstr1;
+      if (updates.gstr1Arn !== undefined) current.gstr1Arn = updates.gstr1Arn;
+      if (updates.gstr1Date !== undefined) current.gstr1Date = updates.gstr1Date;
+      if (updates.gstr3b !== undefined) current.gstr3b = updates.gstr3b;
+      if (updates.gstr3bArn !== undefined) current.gstr3bArn = updates.gstr3bArn;
+      if (updates.gstr3bDate !== undefined) current.gstr3bDate = updates.gstr3bDate;
+      if (updates.remarks !== undefined) current.remarks = updates.remarks;
+      if (updates.name !== undefined) { current.name = updates.name.trim(); current.editedName = true; }
+      targetState.filings[month][cId] = current;
+      updatedMap[cId] = current;
+    });
+    return updatedMap;
+  }
+
+  function applyQrmpFilingPatch(targetState, quarter, clientId, patchBody) {
+    if (!targetState.qrmpFilings) targetState.qrmpFilings = {};
+    if (!targetState.qrmpFilings[quarter]) targetState.qrmpFilings[quarter] = {};
+    const current = targetState.qrmpFilings[quarter][clientId] || { clientId };
+
+    if (patchBody.name !== undefined) { current.name = patchBody.name.trim(); current.editedName = true; }
+    if (patchBody.user !== undefined) { current.user = patchBody.user.trim(); current.editedUser = true; }
+    if (patchBody.gst !== undefined) { current.gst = patchBody.gst.trim().toUpperCase(); current.editedGst = true; }
+    if (patchBody.rent !== undefined) { current.rent = patchBody.rent; current.editedRent = true; }
+    if (patchBody.rentAmount !== undefined) { current.rentAmount = sanitizeAmount(patchBody.rentAmount); current.editedRentAmount = true; }
+    if (patchBody.m1Gstr1 !== undefined) current.m1Gstr1 = patchBody.m1Gstr1;
+    if (patchBody.m2Gstr1 !== undefined) current.m2Gstr1 = patchBody.m2Gstr1;
+    if (patchBody.m3Gstr1 !== undefined) {
+      current.m3Gstr1 = patchBody.m3Gstr1;
+      if (patchBody.m3Gstr1 === 'Pending' && current.gstr3b === 'Filed') {
+        current.gstr3b = 'Pending';
+      }
+    }
+    if (patchBody.gstr3b !== undefined) {
+      if (patchBody.gstr3b === 'Filed' && current.m3Gstr1 !== 'Filed') {
+        throw new Error('Cannot file GSTR-3B: Month 3 GSTR-1 must be filed compulsorily first!');
+      }
+      current.gstr3b = patchBody.gstr3b;
+    }
+    if (patchBody.taxableAmount !== undefined) current.taxableAmount = sanitizeAmount(patchBody.taxableAmount);
+    if (patchBody.taxAmount !== undefined) current.taxAmount = sanitizeAmount(patchBody.taxAmount);
+    if (patchBody.remarks !== undefined) current.remarks = patchBody.remarks;
+
+    targetState.qrmpFilings[quarter][clientId] = current;
+    const qc = (targetState.qrmpClients || []).find(x => String(x.id) === String(clientId));
+    if (qc) {
+      if (patchBody.name !== undefined) qc.name = current.name;
+      if (patchBody.user !== undefined) qc.user = current.user;
+      if (patchBody.gst !== undefined) qc.gst = current.gst;
+      if (patchBody.rent !== undefined) qc.defaultRent = current.rent;
+      if (patchBody.rentAmount !== undefined) qc.rentAmount = current.rentAmount;
+      if (patchBody.taxableAmount !== undefined) qc.taxableAmount = current.taxableAmount;
+      if (patchBody.taxAmount !== undefined) qc.taxAmount = current.taxAmount;
+    }
+    return { current, qc };
+  }
+
+  function applyCompositionFilingPatch(targetState, quarter, clientId, patchBody) {
+    if (!targetState.compositionFilings) targetState.compositionFilings = {};
+    if (!targetState.compositionFilings[quarter]) targetState.compositionFilings[quarter] = {};
+    const current = targetState.compositionFilings[quarter][clientId] || { clientId };
+
+    if (patchBody.name !== undefined) { current.name = patchBody.name.trim(); current.editedName = true; }
+    if (patchBody.user !== undefined) { current.user = patchBody.user.trim(); current.editedUser = true; }
+    if (patchBody.gst !== undefined) { current.gst = patchBody.gst.trim().toUpperCase(); current.editedGst = true; }
+    if (patchBody.rent !== undefined) { current.rent = patchBody.rent; current.editedRent = true; }
+    if (patchBody.rentAmount !== undefined) { current.rentAmount = sanitizeAmount(patchBody.rentAmount); current.editedRentAmount = true; }
+    if (patchBody.cmp08 !== undefined) current.cmp08 = patchBody.cmp08;
+    if (patchBody.gstr4 !== undefined) current.gstr4 = patchBody.gstr4;
+    if (patchBody.taxableTurnover !== undefined) current.taxableTurnover = sanitizeAmount(patchBody.taxableTurnover);
+    if (patchBody.taxAmount !== undefined) current.taxAmount = sanitizeAmount(patchBody.taxAmount);
+    if (patchBody.remarks !== undefined) current.remarks = patchBody.remarks;
+
+    targetState.compositionFilings[quarter][clientId] = current;
+    const cc = (targetState.compositionClients || []).find(x => String(x.id) === String(clientId));
+    if (cc) {
+      if (patchBody.name !== undefined) cc.name = current.name;
+      if (patchBody.user !== undefined) cc.user = current.user;
+      if (patchBody.gst !== undefined) cc.gst = current.gst;
+      if (patchBody.rent !== undefined) cc.defaultRent = current.rent;
+      if (patchBody.rentAmount !== undefined) cc.rentAmount = current.rentAmount;
+    }
+    return { current, cc };
   }
 
   // --- API ROUTE INTERCEPTOR ---
@@ -736,63 +1018,10 @@
       const parts = pathname.replace('/api/filings/', '').split('/');
       const month = decodeURIComponent(parts[0]);
       const clientId = decodeURIComponent(parts[1]);
-      if (!state.filings[month]) state.filings[month] = {};
-      const current = state.filings[month][clientId] || { clientId };
+      const patchCopy = JSON.parse(JSON.stringify(body || {}));
+      const { current, mc } = applyMonthlyFilingPatch(state, month, clientId, patchCopy);
 
-      if (body.rent !== undefined) { current.rent = body.rent; current.editedRent = true; }
-      if (body.rentAmount !== undefined) {
-        current.rentAmount = sanitizeAmount(body.rentAmount);
-        current.suggestedRentAmount = current.rentAmount;
-        current.editedRentAmount = true;
-      }
-      if (body.taxableAmount !== undefined) { current.taxableAmount = sanitizeAmount(body.taxableAmount); }
-      if (body.taxAmount !== undefined) { current.taxAmount = sanitizeAmount(body.taxAmount); }
-      if (body.gstr1 !== undefined) current.gstr1 = body.gstr1;
-      if (body.gstr1Arn !== undefined) current.gstr1Arn = body.gstr1Arn;
-      if (body.gstr1Date !== undefined) current.gstr1Date = body.gstr1Date;
-      if (body.gstr3b !== undefined) current.gstr3b = body.gstr3b;
-      if (body.gstr3bArn !== undefined) current.gstr3bArn = body.gstr3bArn;
-      if (body.gstr3bDate !== undefined) current.gstr3bDate = body.gstr3bDate;
-      if (body.remarks !== undefined) current.remarks = body.remarks;
-      if (body.name !== undefined) { current.name = body.name.trim(); current.editedName = true; }
-
-      state.filings[month][clientId] = current;
-
-      // Keep master client in sync
-      const mc = (state.clients || []).find(x => String(x.id) === String(clientId));
-      if (mc) {
-        if (body.name !== undefined) mc.name = current.name;
-        if (body.user !== undefined) mc.user = String(body.user).trim();
-        if (body.gst !== undefined) mc.gst = String(body.gst).trim().toUpperCase();
-        if (body.rent !== undefined) mc.defaultRent = current.rent;
-        if (body.rentAmount !== undefined) {
-          mc.rentAmount = current.rentAmount;
-          mc.suggestedRentAmount = current.rentAmount;
-        }
-        if (body.taxableAmount !== undefined) mc.taxableAmount = current.taxableAmount;
-        if (body.taxAmount !== undefined) mc.taxAmount = current.taxAmount;
-      }
-
-      // Forward-propagate to subsequent months if not custom-overridden
-      const curParsed = parseMonthYear(month);
-      if (curParsed && Array.isArray(state.months)) {
-        state.months.forEach(m => {
-          const mParsed = parseMonthYear(m.name);
-          if (mParsed && (mParsed.year > curParsed.year || (mParsed.year === curParsed.year && mParsed.monthIndex > curParsed.monthIndex))) {
-            if (state.filings[m.name] && state.filings[m.name][clientId]) {
-              const futF = state.filings[m.name][clientId];
-              if (body.name !== undefined && !futF.editedName) futF.name = current.name;
-              if (body.rent !== undefined && !futF.editedRent) futF.rent = current.rent;
-              if (body.rentAmount !== undefined && !futF.editedRentAmount) {
-                futF.rentAmount = current.rentAmount;
-                futF.suggestedRentAmount = current.rentAmount;
-              }
-            }
-          }
-        });
-      }
-
-      await persistState();
+      await persistState((targetState) => applyMonthlyFilingPatch(targetState, month, clientId, patchCopy));
       syncSingleMonthlyFiling(month, clientId, current);
       if (mc) syncSingleMonthlyClient(mc);
       return { success: true, updated: current };
@@ -805,32 +1034,11 @@
       if (!Array.isArray(clientIds) || !updates) {
         throw new Error('clientIds array and updates object required');
       }
-      if (!state.filings[month]) state.filings[month] = {};
-      const updatedMap = {};
+      const idsCopy = [...clientIds];
+      const updatesCopy = JSON.parse(JSON.stringify(updates));
+      const updatedMap = applyMonthlyBulkPatch(state, month, idsCopy, updatesCopy);
 
-      clientIds.forEach(cId => {
-        const current = state.filings[month][cId] || { clientId: cId };
-        if (updates.rent !== undefined) { current.rent = updates.rent; current.editedRent = true; }
-        if (updates.rentAmount !== undefined) {
-          current.rentAmount = sanitizeAmount(updates.rentAmount);
-          current.suggestedRentAmount = current.rentAmount;
-          current.editedRentAmount = true;
-        }
-        if (updates.taxableAmount !== undefined) { current.taxableAmount = sanitizeAmount(updates.taxableAmount); }
-        if (updates.taxAmount !== undefined) { current.taxAmount = sanitizeAmount(updates.taxAmount); }
-        if (updates.gstr1 !== undefined) current.gstr1 = updates.gstr1;
-        if (updates.gstr1Arn !== undefined) current.gstr1Arn = updates.gstr1Arn;
-        if (updates.gstr1Date !== undefined) current.gstr1Date = updates.gstr1Date;
-        if (updates.gstr3b !== undefined) current.gstr3b = updates.gstr3b;
-        if (updates.gstr3bArn !== undefined) current.gstr3bArn = updates.gstr3bArn;
-        if (updates.gstr3bDate !== undefined) current.gstr3bDate = updates.gstr3bDate;
-        if (updates.remarks !== undefined) current.remarks = updates.remarks;
-        if (updates.name !== undefined) { current.name = updates.name.trim(); current.editedName = true; }
-        state.filings[month][cId] = current;
-        updatedMap[cId] = current;
-      });
-
-      await persistState();
+      await persistState((targetState) => applyMonthlyBulkPatch(targetState, month, idsCopy, updatesCopy));
       syncMonthFilingsBatch(month, updatedMap);
       return { success: true, count: clientIds.length };
     }
@@ -941,44 +1149,10 @@
       const parts = pathname.replace('/api/qrmp/filings/', '').split('/');
       const quarter = decodeURIComponent(parts[0]);
       const clientId = decodeURIComponent(parts[1]);
-      if (!state.qrmpFilings[quarter]) state.qrmpFilings[quarter] = {};
-      const current = state.qrmpFilings[quarter][clientId] || { clientId };
+      const patchCopy = JSON.parse(JSON.stringify(body || {}));
+      const { current, qc } = applyQrmpFilingPatch(state, quarter, clientId, patchCopy);
 
-      if (body.name !== undefined) { current.name = body.name.trim(); current.editedName = true; }
-      if (body.user !== undefined) { current.user = body.user.trim(); current.editedUser = true; }
-      if (body.gst !== undefined) { current.gst = body.gst.trim().toUpperCase(); current.editedGst = true; }
-      if (body.rent !== undefined) { current.rent = body.rent; current.editedRent = true; }
-      if (body.rentAmount !== undefined) { current.rentAmount = sanitizeAmount(body.rentAmount); current.editedRentAmount = true; }
-      if (body.m1Gstr1 !== undefined) current.m1Gstr1 = body.m1Gstr1;
-      if (body.m2Gstr1 !== undefined) current.m2Gstr1 = body.m2Gstr1;
-      if (body.m3Gstr1 !== undefined) {
-        current.m3Gstr1 = body.m3Gstr1;
-        if (body.m3Gstr1 === 'Pending' && current.gstr3b === 'Filed') {
-          current.gstr3b = 'Pending';
-        }
-      }
-      if (body.gstr3b !== undefined) {
-        if (body.gstr3b === 'Filed' && current.m3Gstr1 !== 'Filed') {
-          throw new Error('Cannot file GSTR-3B: Month 3 GSTR-1 must be filed compulsorily first!');
-        }
-        current.gstr3b = body.gstr3b;
-      }
-      if (body.taxableAmount !== undefined) current.taxableAmount = sanitizeAmount(body.taxableAmount);
-      if (body.taxAmount !== undefined) current.taxAmount = sanitizeAmount(body.taxAmount);
-      if (body.remarks !== undefined) current.remarks = body.remarks;
-
-      state.qrmpFilings[quarter][clientId] = current;
-      const qc = (state.qrmpClients || []).find(x => String(x.id) === String(clientId));
-      if (qc) {
-        if (body.name !== undefined) qc.name = current.name;
-        if (body.user !== undefined) qc.user = current.user;
-        if (body.gst !== undefined) qc.gst = current.gst;
-        if (body.rent !== undefined) qc.defaultRent = current.rent;
-        if (body.rentAmount !== undefined) qc.rentAmount = current.rentAmount;
-        if (body.taxableAmount !== undefined) qc.taxableAmount = current.taxableAmount;
-        if (body.taxAmount !== undefined) qc.taxAmount = current.taxAmount;
-      }
-      await persistState();
+      await persistState((targetState) => applyQrmpFilingPatch(targetState, quarter, clientId, patchCopy));
       syncSingleQrmpFiling(quarter, clientId, current);
       if (qc) syncSingleQrmpClient(qc);
       return { success: true, updated: current };
@@ -1064,30 +1238,10 @@
       const parts = pathname.replace('/api/composition/filings/', '').split('/');
       const quarter = decodeURIComponent(parts[0]);
       const clientId = decodeURIComponent(parts[1]);
-      if (!state.compositionFilings[quarter]) state.compositionFilings[quarter] = {};
-      const current = state.compositionFilings[quarter][clientId] || { clientId };
+      const patchCopy = JSON.parse(JSON.stringify(body || {}));
+      const { current, cc } = applyCompositionFilingPatch(state, quarter, clientId, patchCopy);
 
-      if (body.name !== undefined) { current.name = body.name.trim(); current.editedName = true; }
-      if (body.user !== undefined) { current.user = body.user.trim(); current.editedUser = true; }
-      if (body.gst !== undefined) { current.gst = body.gst.trim().toUpperCase(); current.editedGst = true; }
-      if (body.rent !== undefined) { current.rent = body.rent; current.editedRent = true; }
-      if (body.rentAmount !== undefined) { current.rentAmount = sanitizeAmount(body.rentAmount); current.editedRentAmount = true; }
-      if (body.cmp08 !== undefined) current.cmp08 = body.cmp08;
-      if (body.gstr4 !== undefined) current.gstr4 = body.gstr4;
-      if (body.taxableTurnover !== undefined) current.taxableTurnover = sanitizeAmount(body.taxableTurnover);
-      if (body.taxAmount !== undefined) current.taxAmount = sanitizeAmount(body.taxAmount);
-      if (body.remarks !== undefined) current.remarks = body.remarks;
-
-      state.compositionFilings[quarter][clientId] = current;
-      const cc = (state.compositionClients || []).find(x => String(x.id) === String(clientId));
-      if (cc) {
-        if (body.name !== undefined) cc.name = current.name;
-        if (body.user !== undefined) cc.user = current.user;
-        if (body.gst !== undefined) cc.gst = current.gst;
-        if (body.rent !== undefined) cc.defaultRent = current.rent;
-        if (body.rentAmount !== undefined) cc.rentAmount = current.rentAmount;
-      }
-      await persistState();
+      await persistState((targetState) => applyCompositionFilingPatch(targetState, quarter, clientId, patchCopy));
       syncSingleCompositionFiling(quarter, clientId, current);
       if (cc) syncSingleCompositionClient(cc);
       return { success: true, updated: current };
@@ -1146,7 +1300,13 @@
       };
 
       list.push(newClient);
-      await persistState();
+      const clientClone = JSON.parse(JSON.stringify(newClient));
+      await persistState((targetState) => {
+        const targetList = isQrmp ? targetState.qrmpClients : (isComp ? targetState.compositionClients : targetState.clients);
+        if (Array.isArray(targetList) && !targetList.some(x => x.id === clientClone.id)) {
+          targetList.push(JSON.parse(JSON.stringify(clientClone)));
+        }
+      });
       if (isQrmp) syncSingleQrmpClient(newClient);
       else if (isComp) syncSingleCompositionClient(newClient);
       else syncSingleMonthlyClient(newClient);

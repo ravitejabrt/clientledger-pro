@@ -336,15 +336,43 @@
     setQrmpViewMode(qrmpViewMode);
     setCompViewMode(compViewMode);
 
-    // Listen for realtime cloud updates from Supabase (phone/tablet sync)
+    // Listen for realtime cloud updates from Supabase (live multi-system sync)
     if (window.BRT_SUPABASE) {
-      window.BRT_SUPABASE.onRemoteUpdate(async (_remoteState, opts) => {
+      let pendingRemoteOpts = null;
+      const applyRemoteRefresh = async (opts) => {
         if (!(opts && opts.silent)) {
-          showToast('⚡ Live cloud update synced from another device!');
+          showToast('⚡ Live cloud update synced from another system!');
         }
         if (currentScheme === 'monthly') await fetchFilings(currentMonth);
         else if (currentScheme === 'qrmp') await fetchQrmpFilings(currentQrmpQuarter);
         else if (currentScheme === 'composition') await fetchCompositionFilings(currentCompositionQuarter);
+      };
+
+      const isTypingInTable = () => {
+        const ae = document.activeElement;
+        if (!ae || (ae.tagName !== 'INPUT' && ae.tagName !== 'SELECT' && ae.tagName !== 'TEXTAREA')) return false;
+        return Boolean(
+          ae.closest('#tableBody, #monthlyCardsContainer, #qrmpTableBody, #qrmpCardsContainer, #compTableBody, #compCardsContainer')
+        );
+      };
+
+      document.addEventListener('focusout', () => {
+        if (!pendingRemoteOpts) return;
+        setTimeout(() => {
+          if (pendingRemoteOpts && !isTypingInTable()) {
+            const opts = pendingRemoteOpts;
+            pendingRemoteOpts = null;
+            applyRemoteRefresh(opts);
+          }
+        }, 120);
+      });
+
+      window.BRT_SUPABASE.onRemoteUpdate(async (_remoteState, opts) => {
+        if (isTypingInTable()) {
+          pendingRemoteOpts = opts || {};
+          return;
+        }
+        await applyRemoteRefresh(opts);
       });
     }
 
