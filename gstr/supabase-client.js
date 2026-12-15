@@ -320,10 +320,20 @@
         await loadSupabaseSdk();
       }
 
-      supabase = window.supabase.createClient(url, anonKey, {
-        auth: { persistSession: false },
-        realtime: { params: { eventsPerSecond: 10 } }
-      });
+      const parentClient =
+        window.parent &&
+        window.parent !== window &&
+        window.parent.app &&
+        typeof window.parent.app.getSupabaseClient === 'function'
+          ? window.parent.app.getSupabaseClient()
+          : null;
+
+      supabase =
+        parentClient ||
+        window.supabase.createClient(url, anonKey, {
+          auth: { persistSession: true },
+          realtime: { params: { eventsPerSecond: 10 } }
+        });
 
       // Test connection & load state from table brt_app_state
       const { data, error } = await supabase

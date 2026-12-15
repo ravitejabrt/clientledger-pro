@@ -25,6 +25,8 @@
   // State Management
   const state = {
     isAuthenticated: false,
+    userRole: null, // 'admin' | 'gstr'
+    currentUser: null,
     clients: [],
     expenses: [],
     settings: {
@@ -681,12 +683,13 @@ CREATE TABLE IF NOT EXISTS public.clientledger_data (
 ALTER TABLE public.clientledger_data ENABLE ROW LEVEL SECURITY;
 
 DROP POLICY IF EXISTS "Allow anon all" ON public.clientledger_data;
-CREATE POLICY "Allow anon all"
+DROP POLICY IF EXISTS "Admin only clientledger_data" ON public.clientledger_data;
+CREATE POLICY "Admin only clientledger_data"
 ON public.clientledger_data
 FOR ALL
-TO anon, authenticated
-USING (true)
-WITH CHECK (true);
+TO authenticated
+USING (COALESCE(auth.jwt() -> 'app_metadata' ->> 'role', auth.jwt() -> 'user_metadata' ->> 'role', '') = 'admin')
+WITH CHECK (COALESCE(auth.jwt() -> 'app_metadata' ->> 'role', auth.jwt() -> 'user_metadata' ->> 'role', '') = 'admin');
 
 DO $$
 BEGIN
@@ -770,6 +773,7 @@ WHERE id = 'main_store';`;
   }
 
   function openCloudDatabaseModal() {
+    if (state.isAuthenticated && isGstrOnlyUser()) return;
     const supUrl = document.getElementById('supabase-url-input');
     const supKey = document.getElementById('supabase-key-input');
     const brUrl = document.getElementById('cloud-api-url-input');
@@ -824,7 +828,9 @@ WHERE id = 'main_store';`;
           if (error.code === '42P01') {
             throw new Error('Table clientledger_data not found in Supabase! Please run the SQL in Supabase SQL Editor.');
           }
-          throw new Error(error.message || 'Supabase authentication failed.');
+          if (error.code !== '42501') {
+            throw new Error(error.message || 'Supabase authentication failed.');
+          }
         }
 
         statusBox.className = 'p-3 rounded-xl text-xs flex items-center gap-2.5 bg-emerald-50 text-emerald-800 border border-emerald-300';
@@ -983,6 +989,7 @@ WHERE id = 'main_store';`;
   let realtimeChannel = null;
 
   function subscribeToRealtime(sb) {
+    if (isGstrOnlyUser()) return;
     if (!sb || typeof sb.channel !== 'function') return;
     if (realtimeChannel) return; // Already subscribed
 
@@ -1033,6 +1040,7 @@ WHERE id = 'main_store';`;
   }
 
   async function checkCloudSync(silent = false, options = {}) {
+    if (isGstrOnlyUser()) return;
     updateLoginDbStatus();
     const sb = getSupabaseClient();
 
@@ -1231,6 +1239,9 @@ WHERE id = 'main_store';`;
   }
 
   async function syncToCloud(options = {}) {
+    if (isGstrOnlyUser()) {
+      return { success: false, provider: 'restricted', skipped: true };
+    }
     const sb = getSupabaseClient();
 
     // If it is not connecting to database, then there should not be any data sync
@@ -1352,7 +1363,19 @@ WHERE id = 'main_store';`;
     }
   }
 
-  function loadData() {
+  function clearLocalBillingState() {
+    state.clients = [];
+    state.expenses = [];
+    state.activeClientId = null;
+    state.activeExpenseId = null;
+    hasCompletedInitialSync = false;
+    try {
+      localStorage.removeItem(STORAGE_KEY);
+      localStorage.removeItem(EXPENSES_STORAGE_KEY);
+    } catch (_) {}
+  }
+
+  function loadData(options = {}) {
     // 1. ALWAYS load settings FIRST so that Supabase credentials and preferences are available!
     try {
       const rawSettings = localStorage.getItem(SETTINGS_KEY);
@@ -1378,6 +1401,15 @@ WHERE id = 'main_store';`;
         localStorage.setItem('brt_supabase_url', state.settings.supabaseUrl);
         localStorage.setItem('brt_supabase_key', state.settings.supabaseKey);
       } catch (_) {}
+    }
+
+    // Skip loading billing/clients/expenses when only settings are requested or user is GSTR-only
+    if (options.settingsOnly || isGstrOnlyUser()) {
+      if (isGstrOnlyUser()) {
+        clearLocalBillingState();
+      }
+      updateLoginDbStatus();
+      return;
     }
 
     // 2. Load clients from localStorage
@@ -1490,6 +1522,10 @@ WHERE id = 'main_store';`;
     if (!state.isAuthenticated) {
       showLoginScreen();
       return;
+    }
+
+    if (isGstrOnlyUser() && viewName !== 'gstr' && viewName !== 'master') {
+      viewName = 'gstr';
     }
 
     if (viewName === 'master') {
@@ -2628,6 +2664,7 @@ WHERE id = 'main_store';`;
 
   // ==================== MODAL MANAGERS & HANDLERS ====================
   function openModal(modalId) {
+    if (state.isAuthenticated && isGstrOnlyUser()) return;
     const modal = document.getElementById(modalId);
     if (modal) {
       modal.classList.remove('hidden');
@@ -5180,6 +5217,7 @@ WHERE id = 'main_store';`;
 
   // ==================== EXPORT & IMPORT ====================
   function exportJSON() {
+    if (isGstrOnlyUser()) return;
     const data = {
       clients: state.clients,
       expenses: state.expenses || [],
@@ -5198,6 +5236,7 @@ WHERE id = 'main_store';`;
   }
 
   function importJSON(event) {
+    if (isGstrOnlyUser()) return;
     const file = event.target.files && event.target.files[0];
     if (!file) return;
 
@@ -5227,6 +5266,7 @@ WHERE id = 'main_store';`;
   }
 
   function exportAllToCSV() {
+    if (isGstrOnlyUser()) return;
     if (state.clients.length === 0) {
       showToast('No client data to export', true);
       return;
@@ -5271,6 +5311,7 @@ WHERE id = 'main_store';`;
   }
 
   function clearAllData() {
+    if (isGstrOnlyUser()) return;
     if (confirm('CAUTION: This will delete ALL clients, monthly fees, and payment history! Are you sure?')) {
       if (confirm('Please confirm once more. Export a backup first if needed! Delete everything?')) {
         state.clients = [];
@@ -6085,14 +6126,99 @@ WHERE id = 'main_store';`;
   }
 
   // ==================== AUTHENTICATION & LOGIN ====================
-  function checkAuth() {
-    const savedUser = localStorage.getItem(AUTH_KEY);
-    if (savedUser === 'rahul') {
+  function getUserRole(user) {
+    const rawRole =
+      (user && user.app_metadata && user.app_metadata.role) ||
+      (user && user.user_metadata && user.user_metadata.role) ||
+      'admin';
+    return String(rawRole).trim().toLowerCase() === 'gstr' ? 'gstr' : 'admin';
+  }
+
+  function isGstrOnlyUser() {
+    return state.userRole === 'gstr';
+  }
+
+  function applyRoleUI() {
+    const gstrOnly = isGstrOnlyUser();
+
+    const gstrHiddenIds = [
+      'nav-dashboard',
+      'nav-clients',
+      'nav-matrix',
+      'nav-payments',
+      'btn-add-client',
+      'currency-selector-wrap',
+      'cloud-sync-status',
+      'menu-section-business',
+      'menu-edit-business-btn',
+      'menu-cloud-db-btn',
+      'menu-divider-data',
+      'menu-section-data',
+      'menu-export-json-btn',
+      'menu-import-json-label',
+      'menu-export-csv-btn',
+      'menu-divider-danger',
+      'menu-clear-data-btn',
+      'menu-divider-logout',
+    ];
+
+    gstrHiddenIds.forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.classList.toggle('hidden', gstrOnly);
+    });
+
+    const user = state.currentUser;
+    const email = (user && user.email) || '';
+    const displayName =
+      (user && user.user_metadata && (user.user_metadata.full_name || user.user_metadata.name)) ||
+      (email ? email.split('@')[0] : 'User');
+
+    const avatarEl = document.getElementById('user-badge-avatar');
+    const nameEl = document.getElementById('user-badge-name');
+    const roleEl = document.getElementById('user-badge-role');
+    const logoutLabelEl = document.getElementById('menu-logout-label');
+
+    if (avatarEl) avatarEl.textContent = (displayName.charAt(0) || 'U').toUpperCase();
+    if (nameEl) nameEl.textContent = displayName;
+    if (roleEl) {
+      roleEl.innerHTML = gstrOnly
+        ? '<span class="w-1.5 h-1.5 rounded-full bg-indigo-500"></span> GSTR Only'
+        : '<span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> Online';
+    }
+    if (logoutLabelEl) logoutLabelEl.textContent = `Logout (${displayName})`;
+  }
+
+  async function checkAuth() {
+    const sb = getSupabaseClient();
+    if (!sb || !sb.auth) {
+      state.isAuthenticated = false;
+      state.userRole = null;
+      state.currentUser = null;
+      showLoginScreen();
+      return false;
+    }
+
+    try {
+      const { data, error } = await sb.auth.getSession();
+      const session = data && data.session;
+      if (error || !session || !session.user) {
+        state.isAuthenticated = false;
+        state.userRole = null;
+        state.currentUser = null;
+        showLoginScreen();
+        return false;
+      }
+
       state.isAuthenticated = true;
+      state.currentUser = session.user;
+      state.userRole = getUserRole(session.user);
       showMainApp();
       return true;
-    } else {
+    } catch (err) {
+      console.warn('Auth session check error:', err);
       state.isAuthenticated = false;
+      state.userRole = null;
+      state.currentUser = null;
       showLoginScreen();
       return false;
     }
@@ -6116,60 +6242,106 @@ WHERE id = 'main_store';`;
     if (mainApp) mainApp.classList.remove('hidden');
   }
 
-  function handleLogin(e) {
+  async function handleLogin(e) {
     if (e && e.preventDefault) e.preventDefault();
     const userEl = document.getElementById('login-username');
     const passEl = document.getElementById('login-password');
     const errBox = document.getElementById('login-error-msg');
     const errText = document.getElementById('login-error-text');
+    const submitBtn = document.getElementById('login-submit-btn');
 
-    const username = (userEl?.value || '').trim().toLowerCase();
-    const password = (passEl?.value || '').trim();
+    const email = (userEl?.value || '').trim();
+    const password = passEl?.value || '';
 
-    if (username === 'rahul' && password === '1990') {
-      if (errBox) errBox.classList.add('hidden');
-      localStorage.setItem(AUTH_KEY, 'rahul');
-      state.isAuthenticated = true;
-      showMainApp();
-      loadData();
-      updateCurrencySymbols();
-      showView('dashboard');
-      showToast('Welcome back, Rahul! Connecting database...');
-      // CRITICAL: Pull latest data from Supabase on login!
-      checkCloudSync(false, { forcePull: true });
-    } else {
-      if (errBox) {
+    const sb = getSupabaseClient();
+    if (!sb || !sb.auth) {
+      if (errBox && errText) {
         errBox.classList.remove('hidden');
-        if (username !== 'rahul') {
-          errText.textContent = 'Incorrect Login ID. Please refer to the hint above (rahul).';
-        } else {
-          errText.textContent = 'Incorrect Password. Please refer to the hint above (1990).';
-        }
+        errText.textContent = 'Supabase is not configured. Click Supabase Settings below to connect first.';
       }
-      if (passEl) {
-        passEl.value = '';
-        passEl.focus();
+      return;
+    }
+
+    if (submitBtn) {
+      submitBtn.disabled = true;
+      submitBtn.classList.add('opacity-70', 'cursor-not-allowed');
+    }
+
+    try {
+      const { data, error } = await sb.auth.signInWithPassword({ email, password });
+
+      if (error || !data || !data.user) {
+        if (errBox && errText) {
+          errBox.classList.remove('hidden');
+          errText.textContent = (error && error.message) || 'Invalid email or password.';
+        }
+        if (passEl) {
+          passEl.value = '';
+          passEl.focus();
+        }
+        return;
+      }
+
+      if (errBox) errBox.classList.add('hidden');
+      localStorage.removeItem(AUTH_KEY);
+      state.isAuthenticated = true;
+      state.currentUser = data.user;
+      state.userRole = getUserRole(data.user);
+
+      showMainApp();
+      applyRoleUI();
+
+      if (isGstrOnlyUser()) {
+        clearLocalBillingState();
+        showView('gstr');
+        showToast('Signed in with GSTR access');
+      } else {
+        loadData();
+        updateCurrencySymbols();
+        showView('dashboard');
+        showToast('Welcome back! Connecting database...');
+        // CRITICAL: Pull latest data from Supabase on login!
+        checkCloudSync(false, { forcePull: true });
+      }
+    } catch (err) {
+      if (errBox && errText) {
+        errBox.classList.remove('hidden');
+        errText.textContent = (err && err.message) || 'Sign in failed. Please try again.';
+      }
+    } finally {
+      if (submitBtn) {
+        submitBtn.disabled = false;
+        submitBtn.classList.remove('opacity-70', 'cursor-not-allowed');
       }
     }
   }
 
-  function handleLogout() {
+  async function handleLogout() {
     if (confirm('Are you sure you want to log out?')) {
+      const sb = getSupabaseClient();
+      if (realtimeChannel && sb) {
+        try {
+          sb.removeChannel(realtimeChannel);
+        } catch (_) {}
+        realtimeChannel = null;
+      }
+      if (sb && sb.auth) {
+        try {
+          await sb.auth.signOut();
+        } catch (err) {
+          console.warn('Supabase signOut error:', err);
+        }
+      }
       localStorage.removeItem(AUTH_KEY);
+      clearLocalBillingState();
       state.isAuthenticated = false;
+      state.userRole = null;
+      state.currentUser = null;
+      const gstrFrame = document.getElementById('gstr-frame');
+      if (gstrFrame) gstrFrame.src = 'about:blank';
       showLoginScreen();
       showToast('Logged out successfully.');
     }
-  }
-
-  function quickFillLogin() {
-    const userEl = document.getElementById('login-username');
-    const passEl = document.getElementById('login-password');
-    const errBox = document.getElementById('login-error-msg');
-    if (userEl) userEl.value = 'rahul';
-    if (passEl) passEl.value = '1990';
-    if (errBox) errBox.classList.add('hidden');
-    showToast('Credentials filled! Click Sign In.');
   }
 
   function toggleLoginPasswordVisibility() {
@@ -7664,31 +7836,38 @@ WHERE id = 'main_store';`;
 
   // ==================== APP INITIALIZATION ====================
   async function init() {
-    loadData();
+    loadData({ settingsOnly: true });
     loadMasterData(false);
-    updateCurrencySymbols();
     await loadServerConfig();
     updateLoginDbStatus();
 
-    const isAuth = checkAuth();
+    const isAuth = await checkAuth();
     if (isAuth) {
       showMainApp();
-      const hash = (window.location.hash || '').replace('#', '').trim().toLowerCase();
-      if (hash === 'master') {
-        showView('master');
-      } else if (hash === 'gstr') {
+      applyRoleUI();
+      if (isGstrOnlyUser()) {
+        clearLocalBillingState();
         showView('gstr');
       } else {
-        showView('dashboard');
+        loadData();
+        updateCurrencySymbols();
+        const hash = (window.location.hash || '').replace('#', '').trim().toLowerCase();
+        if (hash === 'master') {
+          showView('master');
+        } else if (hash === 'gstr') {
+          showView('gstr');
+        } else {
+          showView('dashboard');
+        }
+        checkCloudSync(false, { forcePull: true });
       }
-      checkCloudSync(false, { forcePull: true });
     } else {
       showLoginScreen();
     }
 
     // Background auto-sync every 10 seconds to fetch changes from other devices/tabs
     setInterval(() => {
-      if (state.isAuthenticated && typeof checkCloudSync === 'function') {
+      if (state.isAuthenticated && !isGstrOnlyUser() && typeof checkCloudSync === 'function') {
         checkCloudSync(true);
       }
     }, 10000);
@@ -7749,9 +7928,9 @@ WHERE id = 'main_store';`;
       const key = (state.settings.supabaseKey || (typeof SUPABASE_CONFIG !== 'undefined' ? SUPABASE_CONFIG.anonKey : '') || '').trim();
       return { url, key, isConfigured: Boolean(url && key) };
     },
+    getSupabaseClient,
     handleLogin,
     handleLogout,
-    quickFillLogin,
     toggleLoginPasswordVisibility,
     showView,
     viewClientDetail,
