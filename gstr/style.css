@@ -2129,7 +2129,9 @@ body {
   }
 
   .taxable-amount-input,
+  .monthly-tax-amount-input,
   .qrmp-taxable-amount-input,
+  .qrmp-tax-amount-input,
   .comp-turnover-input,
   .comp-tax-input {
     font-size: 14px;

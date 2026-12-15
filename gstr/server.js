@@ -231,6 +231,7 @@ function ensureMonthsAndFilingsThrough(targetWorkingMonth, db) {
           rentAmount: (prevF && prevF.rentAmount !== undefined && prevF.rentAmount !== '') ? prevF.rentAmount : (c.rentAmount || ''),
           suggestedRentAmount: (prevF && prevF.rentAmount) || c.rentAmount || '',
           taxableAmount: '',
+          taxAmount: '',
           gstr1: 'Pending',
           gstr1Arn: '',
           gstr1Date: '',
@@ -560,6 +561,7 @@ async function handleRequest(req, res, pathname, parsedUrl) {
           rentAmount: (prevF && prevF.rentAmount !== undefined && prevF.rentAmount !== '') ? prevF.rentAmount : (c.rentAmount || ''),
           suggestedRentAmount: (prevF && prevF.rentAmount) || c.rentAmount || '',
           taxableAmount: '',
+          taxAmount: '',
           gstr1: 'Pending',
           gstr1Arn: '',
           gstr1Date: '',
@@ -605,6 +607,7 @@ async function handleRequest(req, res, pathname, parsedUrl) {
         rentAmount: f.rentAmount !== undefined ? f.rentAmount : (c.rentAmount || ''),
         suggestedRentAmount: f.editedRentAmount ? (f.rentAmount || '') : (f.suggestedRentAmount || f.rentAmount || c.rentAmount || ''),
         taxableAmount: f.taxableAmount !== undefined ? f.taxableAmount : (c.taxableAmount || ''),
+        taxAmount: f.taxAmount !== undefined ? f.taxAmount : (c.taxAmount || ''),
         gstr1: f.gstr1 || 'Pending',
         gstr1Arn: f.gstr1Arn || '',
         gstr1Date: f.gstr1Date || '',
@@ -685,6 +688,7 @@ async function handleRequest(req, res, pathname, parsedUrl) {
           current.editedRentAmount = true;
         }
         if (body.taxableAmount !== undefined) current.taxableAmount = sanitizeAmount(body.taxableAmount);
+        if (body.taxAmount !== undefined) current.taxAmount = sanitizeAmount(body.taxAmount);
         if (body.gstr1 !== undefined) current.gstr1 = body.gstr1;
         if (body.gstr1Arn !== undefined) current.gstr1Arn = body.gstr1Arn;
         if (body.gstr1Date !== undefined) current.gstr1Date = body.gstr1Date;
@@ -707,6 +711,7 @@ async function handleRequest(req, res, pathname, parsedUrl) {
             c.suggestedRentAmount = current.rentAmount;
           }
           if (body.taxableAmount !== undefined) c.taxableAmount = current.taxableAmount;
+          if (body.taxAmount !== undefined) c.taxAmount = current.taxAmount;
         }
 
         // Forward-propagate to subsequent months if not custom-overridden
@@ -779,6 +784,7 @@ async function handleRequest(req, res, pathname, parsedUrl) {
       const nextSno = db.clients.reduce((max, c) => Math.max(max, c.sno || 0), 0) + 1;
       const cleanRentAmount = sanitizeAmount(rentAmount);
       const cleanTaxableAmount = sanitizeAmount(body.taxableAmount);
+      const cleanTaxAmount = sanitizeAmount(body.taxAmount);
       const newClient = {
         id: 'c' + Date.now(),
         sno: nextSno,
@@ -789,6 +795,7 @@ async function handleRequest(req, res, pathname, parsedUrl) {
         rentAmount: cleanRentAmount,
         suggestedRentAmount: cleanRentAmount,
         taxableAmount: cleanTaxableAmount,
+        taxAmount: cleanTaxAmount,
         remarks: (remarks || '').trim()
       };
 
@@ -802,6 +809,7 @@ async function handleRequest(req, res, pathname, parsedUrl) {
           rentAmount: newClient.defaultRent === 'Rent' ? cleanRentAmount : '',
           suggestedRentAmount: cleanRentAmount,
           taxableAmount: cleanTaxableAmount,
+          taxAmount: cleanTaxAmount,
           gstr1: 'Pending',
           gstr1Arn: '',
           gstr1Date: '',
@@ -850,6 +858,9 @@ async function handleRequest(req, res, pathname, parsedUrl) {
       if (body.taxableAmount !== undefined) {
         c.taxableAmount = sanitizeAmount(body.taxableAmount);
       }
+      if (body.taxAmount !== undefined) {
+        c.taxAmount = sanitizeAmount(body.taxAmount);
+      }
 
       writeDb(db);
       return sendJson(res, 200, { success: true, client: c });
@@ -885,7 +896,7 @@ async function handleRequest(req, res, pathname, parsedUrl) {
     const db = readDb();
     const monthFilings = db.filings[month] || {};
 
-    let csv = `S.NO,Company Name,RENT OPTION,RENT AMOUNT (Rs),User Name,GST No,GSTR-1,GSTR-3B,TAXABLE AMOUNT,REMARKS\n`;
+    let csv = `S.NO,Company Name,RENT OPTION,RENT AMOUNT (Rs),User Name,GST No,GSTR-1,GSTR-3B,TAXABLE AMOUNT,TAX AMOUNT,REMARKS\n`;
     db.clients.forEach(c => {
       const f = monthFilings[c.id] || {};
       const rent = f.rent || '';
@@ -893,9 +904,10 @@ async function handleRequest(req, res, pathname, parsedUrl) {
       const g1 = f.gstr1 || 'Pending';
       const g3b = f.gstr3b || 'Pending';
       const taxableAmt = f.taxableAmount || '';
+      const taxAmt = f.taxAmount || '';
       const rem = (f.remarks || c.remarks || '').replace(/"/g, '""');
       const cName = c.name.replace(/"/g, '""');
-      csv += `${c.sno},"${cName}","${rent}","${rentAmt}","${c.user}","${c.gst}",${g1},${g3b},"${taxableAmt}","${rem}"\n`;
+      csv += `${c.sno},"${cName}","${rent}","${rentAmt}","${c.user}","${c.gst}",${g1},${g3b},"${taxableAmt}","${taxAmt}","${rem}"\n`;
     });
 
     res.writeHead(200, {
@@ -1117,6 +1129,7 @@ async function handleRequest(req, res, pathname, parsedUrl) {
           gstr3bArn: '',
           gstr3bDate: '',
           taxableAmount: '',
+          taxAmount: '',
           remarks: (prevF && prevF.remarks) || c.remarks || ''
         };
         qFilings[c.id] = f;
@@ -1166,6 +1179,7 @@ async function handleRequest(req, res, pathname, parsedUrl) {
         gstr3bArn: f.gstr3bArn || '',
         gstr3bDate: f.gstr3bDate || '',
         taxableAmount: f.taxableAmount !== undefined ? f.taxableAmount : '',
+        taxAmount: f.taxAmount !== undefined ? f.taxAmount : '',
         remarks: f.remarks !== undefined ? f.remarks : (c.remarks || '')
       };
     });
@@ -1382,6 +1396,7 @@ async function handleRequest(req, res, pathname, parsedUrl) {
         if (body.gstr3bDate !== undefined) current.gstr3bDate = body.gstr3bDate;
 
         if (body.taxableAmount !== undefined) current.taxableAmount = sanitizeAmount(body.taxableAmount);
+        if (body.taxAmount !== undefined) current.taxAmount = sanitizeAmount(body.taxAmount);
         if (body.remarks !== undefined) current.remarks = body.remarks;
 
         db.qrmpFilings[quarter][clientId] = current;
@@ -1394,6 +1409,8 @@ async function handleRequest(req, res, pathname, parsedUrl) {
           if (body.gst !== undefined) qc.gst = current.gst;
           if (body.rent !== undefined) qc.defaultRent = current.rent;
           if (body.rentAmount !== undefined) qc.rentAmount = current.rentAmount;
+          if (body.taxableAmount !== undefined) qc.taxableAmount = current.taxableAmount;
+          if (body.taxAmount !== undefined) qc.taxAmount = current.taxAmount;
         }
 
         // Forward-propagate to subsequent quarters if not custom-overridden
@@ -1426,7 +1443,7 @@ async function handleRequest(req, res, pathname, parsedUrl) {
   if (method === 'POST' && pathname === '/api/qrmp/clients') {
     try {
       const body = await parseBody(req);
-      const { name, user, gst, defaultRent, rentAmount, taxableAmount, remarks } = body;
+      const { name, user, gst, defaultRent, rentAmount, taxableAmount, taxAmount, remarks } = body;
       if (!name) return sendError(res, 400, 'Company Name is required');
 
       const db = readDb();
@@ -1439,6 +1456,8 @@ async function handleRequest(req, res, pathname, parsedUrl) {
         gst: (gst || '').trim().toUpperCase(),
         defaultRent: defaultRent || 'Rent',
         rentAmount: sanitizeAmount(rentAmount),
+        taxableAmount: sanitizeAmount(taxableAmount),
+        taxAmount: sanitizeAmount(taxAmount),
         remarks: (remarks || '').trim()
       };
 
@@ -1461,6 +1480,7 @@ async function handleRequest(req, res, pathname, parsedUrl) {
           gstr3bArn: '',
           gstr3bDate: '',
           taxableAmount: sanitizeAmount(taxableAmount),
+          taxAmount: sanitizeAmount(taxAmount),
           remarks: newClient.remarks
         };
       });
@@ -1488,6 +1508,7 @@ async function handleRequest(req, res, pathname, parsedUrl) {
       if (body.defaultRent !== undefined) c.defaultRent = body.defaultRent;
       if (body.rentAmount !== undefined) c.rentAmount = sanitizeAmount(body.rentAmount);
       if (body.taxableAmount !== undefined) c.taxableAmount = sanitizeAmount(body.taxableAmount);
+      if (body.taxAmount !== undefined) c.taxAmount = sanitizeAmount(body.taxAmount);
       if (body.remarks !== undefined) c.remarks = body.remarks.trim();
 
       writeDb(db);
@@ -1524,14 +1545,14 @@ async function handleRequest(req, res, pathname, parsedUrl) {
     const m2Header = qInfo ? `${qInfo.m2} GSTR-1` : 'M2 GSTR-1';
     const m3Header = qInfo ? `${qInfo.m3} GSTR-1 (Compulsory)` : 'M3 GSTR-1 (Compulsory)';
 
-    let csv = `S.NO,Company Name,RENT OPTION,RENT AMOUNT (Rs),User Name,GST No,${m1Header},${m2Header},${m3Header},GSTR-3B (Quarterly),TAXABLE AMOUNT,REMARKS\n`;
+    let csv = `S.NO,Company Name,RENT OPTION,RENT AMOUNT (Rs),User Name,GST No,${m1Header},${m2Header},${m3Header},GSTR-3B (Quarterly),TAXABLE AMOUNT,TAX AMOUNT,REMARKS\n`;
     db.qrmpClients.forEach(c => {
       const f = qFilings[c.id] || {};
       const cName = (f.name || c.name).replace(/"/g, '""');
       const rent = f.rent || c.defaultRent || 'Rent';
       const rentAmt = f.rentAmount || c.rentAmount || '';
       const rem = (f.remarks || c.remarks || '').replace(/"/g, '""');
-      csv += `${c.sno},"${cName}","${rent}","${rentAmt}","${c.user}","${c.gst}",${f.m1Gstr1 || 'Pending'},${f.m2Gstr1 || 'Pending'},${f.m3Gstr1 || 'Pending'},${f.gstr3b || 'Pending'},"${f.taxableAmount || ''}","${rem}"\n`;
+      csv += `${c.sno},"${cName}","${rent}","${rentAmt}","${c.user}","${c.gst}",${f.m1Gstr1 || 'Pending'},${f.m2Gstr1 || 'Pending'},${f.m3Gstr1 || 'Pending'},${f.gstr3b || 'Pending'},"${f.taxableAmount || ''}","${f.taxAmount || ''}","${rem}"\n`;
     });
 
     res.writeHead(200, {

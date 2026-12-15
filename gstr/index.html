@@ -225,6 +225,7 @@
                 <th width="140">GSTR-1</th>
                 <th width="140">GSTR-3B</th>
                 <th width="150" class="th-tax-header">TAXABLE AMOUNT</th>
+                <th width="140" class="th-tax-header">TAX AMOUNT</th>
                 <th>REMARKS</th>
                 <th width="160" style="text-align: center;">ACTIONS</th>
               </tr>
@@ -372,6 +373,7 @@
                   <th width="155" id="thQrmpM3" class="th-compulsory-header">DEC (M3) G1 <span class="tag-req">REQ</span></th>
                   <th width="160" class="th-g3b-header">GSTR-3B (QUARTERLY)</th>
                   <th width="140" class="th-tax-header">TAXABLE AMOUNT</th>
+                  <th width="140" class="th-tax-header">TAX AMOUNT</th>
                   <th>REMARKS</th>
                   <th width="150" style="text-align: center;">ACTIONS</th>
                 </tr>
@@ -813,6 +815,13 @@
                 </div>
               </div>
               <div class="form-group col">
+                <label for="addTaxAmount">Tax Amount (₹):</label>
+                <div class="input-with-currency">
+                  <span class="currency-prefix">₹</span>
+                  <input type="text" id="addTaxAmount" class="form-control" placeholder="e.g. 9000.00" inputmode="decimal" autocomplete="off">
+                </div>
+              </div>
+              <div class="form-group col">
                 <label for="addRemarks">Remarks / Notes:</label>
                 <input type="text" id="addRemarks" class="form-control" placeholder="e.g. Additional shop notes">
               </div>
@@ -955,6 +964,13 @@
                 <div class="input-with-currency">
                   <span class="currency-prefix">₹</span>
                   <input type="text" id="editShopInputTaxableAmount" class="form-control" placeholder="e.g. 50000.00" inputmode="decimal" autocomplete="off">
+                </div>
+              </div>
+              <div class="form-group col">
+                <label for="editShopInputTaxAmount">Tax Amount (₹):</label>
+                <div class="input-with-currency">
+                  <span class="currency-prefix">₹</span>
+                  <input type="text" id="editShopInputTaxAmount" class="form-control" placeholder="e.g. 9000.00" inputmode="decimal" autocomplete="off">
                 </div>
               </div>
             </div>

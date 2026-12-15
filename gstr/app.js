@@ -962,7 +962,8 @@
         const matchRem = (f.remarks || '').toLowerCase().includes(q);
         const matchAmt = (f.rentAmount || '').toString().toLowerCase().includes(q);
         const matchTax = (f.taxableAmount || '').toString().toLowerCase().includes(q);
-        if (!matchName && !matchUser && !matchGst && !matchRem && !matchAmt && !matchTax) return false;
+        const matchTaxAmt = (f.taxAmount || '').toString().toLowerCase().includes(q);
+        if (!matchName && !matchUser && !matchGst && !matchRem && !matchAmt && !matchTax && !matchTaxAmt) return false;
       }
 
       if (currentRentFilter === 'UNASSIGNED') {
@@ -1079,6 +1080,20 @@
             </div>
           </div>
           <div class="m-input-group">
+            <label class="m-input-label">Tax Amount (₹)</label>
+            <div class="tax-input-cell">
+              <span class="tax-currency-symbol">₹</span>
+              <input type="text" 
+                     class="monthly-tax-amount-input" 
+                     data-id="${item.id}" 
+                     value="${item.taxAmount ? formatAmount2Dec(item.taxAmount) : ''}" 
+                     placeholder="0.00" 
+                     inputmode="decimal" 
+                     autocomplete="off"
+                     title="Enter Tax Amount (e.g. 128.00, 874.56)">
+            </div>
+          </div>
+          <div class="m-input-group" style="grid-column: 1 / -1;">
             <label class="m-input-label">Remarks</label>
             <input type="text" 
                    class="remarks-input" 
@@ -1185,6 +1200,19 @@
                    inputmode="decimal" 
                    autocomplete="off"
                    title="Enter Taxable Amount (e.g. 128.00, 874.56)">
+          </div>
+        </td>
+        <td>
+          <div class="tax-input-cell">
+            <span class="tax-currency-symbol">₹</span>
+            <input type="text" 
+                   class="monthly-tax-amount-input" 
+                   data-id="${item.id}" 
+                   value="${item.taxAmount ? formatAmount2Dec(item.taxAmount) : ''}" 
+                   placeholder="0.00" 
+                   inputmode="decimal" 
+                   autocomplete="off"
+                   title="Enter Tax Amount (e.g. 128.00, 874.56)">
           </div>
         </td>
         <td>
@@ -1335,7 +1363,8 @@
         const matchGst = (f.gst || '').toLowerCase().includes(q);
         const matchRem = (f.remarks || '').toLowerCase().includes(q);
         const matchAmt = (f.taxableAmount || '').toString().toLowerCase().includes(q);
-        if (!matchName && !matchUser && !matchGst && !matchRem && !matchAmt) return false;
+        const matchTaxAmt = (f.taxAmount || '').toString().toLowerCase().includes(q);
+        if (!matchName && !matchUser && !matchGst && !matchRem && !matchAmt && !matchTaxAmt) return false;
       }
       if (qrmpRentFilter !== 'ALL') {
         const itemRent = f.rent || 'Rent';
@@ -1463,6 +1492,20 @@
             </div>
           </div>
           <div class="m-input-group">
+            <label class="m-input-label">Tax Amount (₹)</label>
+            <div class="tax-input-cell">
+              <span class="tax-currency-symbol">₹</span>
+              <input type="text" 
+                     class="qrmp-tax-amount-input" 
+                     data-id="${item.id}" 
+                     value="${item.taxAmount ? formatAmount2Dec(item.taxAmount) : ''}" 
+                     placeholder="0.00" 
+                     inputmode="decimal" 
+                     autocomplete="off"
+                     title="Enter Tax Amount (e.g. 128.00, 874.56)">
+            </div>
+          </div>
+          <div class="m-input-group" style="grid-column: 1 / -1;">
             <label class="m-input-label">Remarks</label>
             <input type="text" 
                    class="qrmp-remarks-input" 
@@ -1600,6 +1643,21 @@
                    inputmode="decimal" 
                    autocomplete="off"
                    title="Enter Taxable Amount (e.g. 128.00, 874.56)">
+          </div>
+        </td>
+
+        <!-- Tax Amount -->
+        <td>
+          <div class="tax-input-cell">
+            <span class="tax-currency-symbol">₹</span>
+            <input type="text" 
+                   class="qrmp-tax-amount-input" 
+                   data-id="${item.id}" 
+                   value="${item.taxAmount ? formatAmount2Dec(item.taxAmount) : ''}" 
+                   placeholder="0.00" 
+                   inputmode="decimal" 
+                   autocomplete="off"
+                   title="Enter Tax Amount (e.g. 128.00, 874.56)">
           </div>
         </td>
 
@@ -2203,6 +2261,10 @@
     const taxInput = document.getElementById('editShopInputTaxableAmount');
     if (taxInput) taxInput.value = taxAmt ? formatAmount2Dec(taxAmt) : '';
 
+    const taxPaidAmt = item.taxAmount || '';
+    const taxPaidInput = document.getElementById('editShopInputTaxAmount');
+    if (taxPaidInput) taxPaidInput.value = taxPaidAmt ? formatAmount2Dec(taxPaidAmt) : '';
+
     const badgeContainer = document.getElementById('editShopInfoBadge');
     if (badgeContainer) {
       badgeContainer.innerHTML = `
@@ -2455,10 +2517,18 @@
           await updateFiling(clientId, { taxableAmount: formatted });
           showToast(`Taxable amount saved (${formatted ? '₹ ' + formatted : '₹ 0.00'})`);
         }
+
+        if (e.target.classList.contains('monthly-tax-amount-input')) {
+          const clientId = e.target.getAttribute('data-id');
+          const formatted = parseSafe2Dec(e.target.value);
+          e.target.value = formatted;
+          await updateFiling(clientId, { taxAmount: formatted });
+          showToast(`Tax amount saved (${formatted ? '₹ ' + formatted : '₹ 0.00'})`);
+        }
       });
 
       container.addEventListener('keydown', (e) => {
-        if (e.target.classList.contains('taxable-amount-input')) {
+        if (e.target.classList.contains('taxable-amount-input') || e.target.classList.contains('monthly-tax-amount-input')) {
           if (['Backspace', 'Delete', 'Tab', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
           if (e.key === 'Enter') { e.target.blur(); return; }
           if (e.ctrlKey || e.metaKey) return;
@@ -2471,7 +2541,7 @@
       });
 
       container.addEventListener('input', (e) => {
-        if (e.target.classList.contains('taxable-amount-input')) {
+        if (e.target.classList.contains('taxable-amount-input') || e.target.classList.contains('monthly-tax-amount-input')) {
           const val = e.target.value;
           const clean = sanitizeDecimalInput(val);
           if (val !== clean) e.target.value = clean;
@@ -2487,10 +2557,18 @@
             await updateFiling(clientId, { taxableAmount: formatted });
           }
         }
+        if (e.target.classList.contains('monthly-tax-amount-input')) {
+          const clientId = e.target.getAttribute('data-id');
+          const formatted = parseSafe2Dec(e.target.value);
+          if (e.target.value !== formatted) {
+            e.target.value = formatted;
+            await updateFiling(clientId, { taxAmount: formatted });
+          }
+        }
       }, true);
 
       container.addEventListener('paste', (e) => {
-        if (e.target.classList.contains('taxable-amount-input')) {
+        if (e.target.classList.contains('taxable-amount-input') || e.target.classList.contains('monthly-tax-amount-input')) {
           e.preventDefault();
           const text = (e.clipboardData || window.clipboardData).getData('text') || '';
           const clean = sanitizeDecimalInput(text);
@@ -2711,11 +2789,19 @@
           await updateQrmpFiling(clientId, { taxableAmount: formatted });
           showToast(`Taxable amount saved (${formatted ? '₹ ' + formatted : '₹ 0.00'})`);
         }
+
+        if (e.target.classList.contains('qrmp-tax-amount-input')) {
+          const clientId = e.target.getAttribute('data-id');
+          const formatted = parseSafe2Dec(e.target.value);
+          e.target.value = formatted;
+          await updateQrmpFiling(clientId, { taxAmount: formatted });
+          showToast(`Tax amount saved (${formatted ? '₹ ' + formatted : '₹ 0.00'})`);
+        }
       });
 
-      // Number & decimal validation for QRMP taxable amount
+      // Number & decimal validation for QRMP taxable amount & tax amount
       container.addEventListener('keydown', (e) => {
-        if (e.target.classList.contains('qrmp-taxable-amount-input')) {
+        if (e.target.classList.contains('qrmp-taxable-amount-input') || e.target.classList.contains('qrmp-tax-amount-input')) {
           if (['Backspace', 'Delete', 'Tab', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
           if (e.key === 'Enter') { e.target.blur(); return; }
           if (e.ctrlKey || e.metaKey) return;
@@ -2728,7 +2814,7 @@
       });
 
       container.addEventListener('input', (e) => {
-        if (e.target.classList.contains('qrmp-taxable-amount-input')) {
+        if (e.target.classList.contains('qrmp-taxable-amount-input') || e.target.classList.contains('qrmp-tax-amount-input')) {
           const val = e.target.value;
           const clean = sanitizeDecimalInput(val);
           if (val !== clean) e.target.value = clean;
@@ -2744,10 +2830,18 @@
             await updateQrmpFiling(clientId, { taxableAmount: formatted });
           }
         }
+        if (e.target.classList.contains('qrmp-tax-amount-input')) {
+          const clientId = e.target.getAttribute('data-id');
+          const formatted = parseSafe2Dec(e.target.value);
+          if (e.target.value !== formatted) {
+            e.target.value = formatted;
+            await updateQrmpFiling(clientId, { taxAmount: formatted });
+          }
+        }
       }, true);
 
       container.addEventListener('paste', (e) => {
-        if (e.target.classList.contains('qrmp-taxable-amount-input')) {
+        if (e.target.classList.contains('qrmp-taxable-amount-input') || e.target.classList.contains('qrmp-tax-amount-input')) {
           e.preventDefault();
           const text = (e.clipboardData || window.clipboardData).getData('text') || '';
           const clean = sanitizeDecimalInput(text);
@@ -2949,8 +3043,8 @@
     document.getElementById('btnExportCsv').addEventListener('click', () => {
       if (currentScheme === 'monthly') {
         const rows = [
-          ['S.NO', 'Company Name', 'RENT OPTION', 'RENT AMOUNT (Rs)', 'User Name', 'GST No', 'GSTR-1', 'GSTR-3B', 'TAXABLE AMOUNT', 'REMARKS'],
-          ...allFilings.map(f => [f.sno, f.name, f.rent || 'Rent', f.rentAmount || '', f.user || '', f.gst || '', f.gstr1 || 'Pending', f.gstr3b || 'Pending', f.taxableAmount || '', f.remarks || ''])
+          ['S.NO', 'Company Name', 'RENT OPTION', 'RENT AMOUNT (Rs)', 'User Name', 'GST No', 'GSTR-1', 'GSTR-3B', 'TAXABLE AMOUNT', 'TAX AMOUNT', 'REMARKS'],
+          ...allFilings.map(f => [f.sno, f.name, f.rent || 'Rent', f.rentAmount || '', f.user || '', f.gst || '', f.gstr1 || 'Pending', f.gstr3b || 'Pending', f.taxableAmount || '', f.taxAmount || '', f.remarks || ''])
         ];
         exportClientSideCsv(`${currentMonth.replace(/\s+/g, '_')}_GST_Returns.csv`, rows);
         showToast(`Downloaded CSV for ${currentMonth}!`);
@@ -2960,8 +3054,8 @@
         const m2H = qInfo ? `${qInfo.m2} GSTR-1` : 'M2 GSTR-1';
         const m3H = qInfo ? `${qInfo.m3} GSTR-1 (Compulsory)` : 'M3 GSTR-1 (Compulsory)';
         const rows = [
-          ['S.NO', 'Company Name', 'RENT OPTION', 'RENT AMOUNT (Rs)', 'User Name', 'GST No', m1H, m2H, m3H, 'GSTR-3B (Quarterly)', 'TAXABLE AMOUNT', 'REMARKS'],
-          ...allQrmpFilings.map(f => [f.sno, f.name, f.rent || 'Rent', f.rentAmount || '', f.user || '', f.gst || '', f.m1Gstr1 || 'Pending', f.m2Gstr1 || 'Pending', f.m3Gstr1 || 'Pending', f.gstr3b || 'Pending', f.taxableAmount || '', f.remarks || ''])
+          ['S.NO', 'Company Name', 'RENT OPTION', 'RENT AMOUNT (Rs)', 'User Name', 'GST No', m1H, m2H, m3H, 'GSTR-3B (Quarterly)', 'TAXABLE AMOUNT', 'TAX AMOUNT', 'REMARKS'],
+          ...allQrmpFilings.map(f => [f.sno, f.name, f.rent || 'Rent', f.rentAmount || '', f.user || '', f.gst || '', f.m1Gstr1 || 'Pending', f.m2Gstr1 || 'Pending', f.m3Gstr1 || 'Pending', f.gstr3b || 'Pending', f.taxableAmount || '', f.taxAmount || '', f.remarks || ''])
         ];
         exportClientSideCsv(`${currentQrmpQuarter.replace(/[\s\(\)\-\:]+/g, '_')}_QRMP_Returns.csv`, rows);
         showToast(`Downloaded QRMP CSV for ${currentQrmpQuarter}!`);
@@ -3210,7 +3304,7 @@
     }
 
     // Number and decimal validation for Modal amount inputs
-    ['addRentAmount', 'addTaxableAmount', 'editShopInputRentAmount', 'editShopInputTaxableAmount'].forEach(id => {
+    ['addRentAmount', 'addTaxableAmount', 'addTaxAmount', 'editShopInputRentAmount', 'editShopInputTaxableAmount', 'editShopInputTaxAmount'].forEach(id => {
       const el = document.getElementById(id);
       if (el) {
         el.addEventListener('keydown', (e) => {
@@ -3252,15 +3346,17 @@
 
       const rawTaxAmt = document.getElementById('addTaxableAmount') ? document.getElementById('addTaxableAmount').value.trim() : '';
       const taxableAmount = parseSafe2Dec(rawTaxAmt);
+      const rawTaxPaidAmt = document.getElementById('addTaxAmount') ? document.getElementById('addTaxAmount').value.trim() : '';
+      const taxAmount = parseSafe2Dec(rawTaxPaidAmt);
       const remarks = document.getElementById('addRemarks') ? document.getElementById('addRemarks').value.trim() : '';
 
       try {
         let endpoint = '/api/clients';
-        let payload = { name, user, gst, defaultRent, rentAmount, taxableAmount, remarks };
+        let payload = { name, user, gst, defaultRent, rentAmount, taxableAmount, taxAmount, remarks };
 
         if (schemeVal === 'qrmp') {
           endpoint = '/api/qrmp/clients';
-          payload = { name, user, gst, defaultRent, rentAmount, taxableAmount, remarks };
+          payload = { name, user, gst, defaultRent, rentAmount, taxableAmount, taxAmount, remarks };
         } else if (schemeVal === 'composition') {
           endpoint = '/api/composition/clients';
           payload = { name, user, gst, taxRate: '1%', category: 'Trader', remarks };
@@ -3307,6 +3403,11 @@
           : '';
         const newTaxAmt = parseSafe2Dec(rawTaxAmt);
 
+        const rawTaxPaidAmt = document.getElementById('editShopInputTaxAmount')
+          ? document.getElementById('editShopInputTaxAmount').value.trim()
+          : '';
+        const newTaxPaidAmt = parseSafe2Dec(rawTaxPaidAmt);
+
         if (!newName) {
           showToast('Please enter a valid company/shop name.');
           return;
@@ -3327,7 +3428,8 @@
               gst: newGst,
               rent: newRentStatus,
               rentAmount: newRentAmt,
-              taxableAmount: newTaxAmt
+              taxableAmount: newTaxAmt,
+              taxAmount: newTaxPaidAmt
             });
             if (!filingUpdated) {
               throw new Error('Could not update monthly filing record');
@@ -3338,6 +3440,7 @@
                 f.rent = newRentStatus; f.defaultRent = newRentStatus;
                 f.rentAmount = newRentAmt; f.suggestedRentAmount = newRentAmt;
                 f.taxableAmount = newTaxAmt;
+                f.taxAmount = newTaxPaidAmt;
               }
             });
             applyFiltersAndRender();
@@ -3349,7 +3452,8 @@
               gst: newGst,
               rent: newRentStatus, 
               rentAmount: newRentAmt, 
-              taxableAmount: newTaxAmt 
+              taxableAmount: newTaxAmt,
+              taxAmount: newTaxPaidAmt
             });
             if (!filingUpdated) {
               throw new Error('Could not update QRMP filing record');
@@ -3358,7 +3462,7 @@
               if (String(f.id) === String(clientId)) {
                 f.name = newName; f.user = newUser; f.gst = newGst;
                 f.rent = newRentStatus; f.defaultRent = newRentStatus;
-                f.rentAmount = newRentAmt; f.taxableAmount = newTaxAmt;
+                f.rentAmount = newRentAmt; f.taxableAmount = newTaxAmt; f.taxAmount = newTaxPaidAmt;
               }
             });
             applyQrmpFiltersAndRender();
@@ -3370,7 +3474,8 @@
               gst: newGst,
               rent: newRentStatus,
               rentAmount: newRentAmt,
-              taxableTurnover: newTaxAmt 
+              taxableTurnover: newTaxAmt,
+              taxAmount: newTaxPaidAmt
             });
             if (!filingUpdated) {
               throw new Error('Could not update Composition filing record');
@@ -3384,6 +3489,7 @@
                 f.defaultRent = newRentStatus;
                 f.rentAmount = newRentAmt;
                 f.taxableTurnover = newTaxAmt;
+                f.taxAmount = newTaxPaidAmt;
               }
             });
             applyCompositionFiltersAndRender();

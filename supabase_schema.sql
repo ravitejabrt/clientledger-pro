@@ -168,9 +168,12 @@ CREATE TABLE IF NOT EXISTS public.gst_monthly_clients (
     default_rent TEXT DEFAULT 'Rent',
     rent_amount NUMERIC,
     taxable_amount NUMERIC,
+    tax_amount NUMERIC,
     remarks TEXT,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL
 );
+
+ALTER TABLE public.gst_monthly_clients ADD COLUMN IF NOT EXISTS tax_amount NUMERIC;
 
 ALTER TABLE public.gst_monthly_clients ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "Allow anon all gst_monthly_clients" ON public.gst_monthly_clients;
@@ -186,6 +189,7 @@ CREATE TABLE IF NOT EXISTS public.gst_monthly_filings (
     rent_amount NUMERIC,
     suggested_rent_amount NUMERIC,
     taxable_amount NUMERIC,
+    tax_amount NUMERIC,
     gstr1 TEXT DEFAULT 'Pending',
     gstr1_arn TEXT,
     gstr1_date TEXT,
@@ -198,6 +202,7 @@ CREATE TABLE IF NOT EXISTS public.gst_monthly_filings (
 
 CREATE INDEX IF NOT EXISTS idx_monthly_filings_month ON public.gst_monthly_filings (month_name);
 CREATE INDEX IF NOT EXISTS idx_monthly_filings_client ON public.gst_monthly_filings (client_id);
+ALTER TABLE public.gst_monthly_filings ADD COLUMN IF NOT EXISTS tax_amount NUMERIC;
 
 ALTER TABLE public.gst_monthly_filings ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "Allow anon all gst_monthly_filings" ON public.gst_monthly_filings;
@@ -218,9 +223,12 @@ CREATE TABLE IF NOT EXISTS public.gst_qrmp_clients (
     default_rent TEXT DEFAULT 'Rent',
     rent_amount NUMERIC,
     taxable_amount NUMERIC,
+    tax_amount NUMERIC,
     remarks TEXT,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL
 );
+
+ALTER TABLE public.gst_qrmp_clients ADD COLUMN IF NOT EXISTS tax_amount NUMERIC;
 
 ALTER TABLE public.gst_qrmp_clients ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "Allow anon all gst_qrmp_clients" ON public.gst_qrmp_clients;
@@ -247,9 +255,12 @@ CREATE TABLE IF NOT EXISTS public.gst_qrmp_filings (
     gstr3b_arn TEXT,
     gstr3b_date TEXT,
     taxable_amount NUMERIC,
+    tax_amount NUMERIC,
     remarks TEXT,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL
 );
+
+ALTER TABLE public.gst_qrmp_filings ADD COLUMN IF NOT EXISTS tax_amount NUMERIC;
 
 CREATE INDEX IF NOT EXISTS idx_qrmp_filings_quarter ON public.gst_qrmp_filings (quarter_name);
 CREATE INDEX IF NOT EXISTS idx_qrmp_filings_client ON public.gst_qrmp_filings (client_id);
@@ -419,6 +430,7 @@ SELECT
     f.rent,
     f.rent_amount,
     f.taxable_amount,
+    f.tax_amount,
     f.gstr1,
     f.gstr1_arn,
     f.gstr1_date,
@@ -454,6 +466,7 @@ SELECT
     f.gstr3b_arn,
     f.gstr3b_date,
     f.taxable_amount,
+    f.tax_amount,
     f.remarks
 FROM public.gst_qrmp_filings f
 LEFT JOIN public.gst_qrmp_clients c ON f.client_id = c.id

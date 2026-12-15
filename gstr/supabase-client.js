@@ -690,6 +690,7 @@
             rentAmount: (prevF && prevF.rentAmount !== undefined && prevF.rentAmount !== '') ? prevF.rentAmount : (c.rentAmount || ''),
             suggestedRentAmount: (prevF && prevF.rentAmount) || c.rentAmount || '',
             taxableAmount: '',
+            taxAmount: '',
             gstr1: 'Pending', gstr1Arn: '', gstr1Date: '',
             gstr3b: 'Pending', gstr3bArn: '', gstr3bDate: '',
             remarks: (prevF && prevF.remarks) || c.remarks || ''
@@ -718,6 +719,7 @@
           rentAmount: f.rentAmount !== undefined ? f.rentAmount : (c.rentAmount || ''),
           suggestedRentAmount: f.editedRentAmount ? (f.rentAmount || '') : (f.suggestedRentAmount || f.rentAmount || c.rentAmount || ''),
           taxableAmount: f.taxableAmount !== undefined ? f.taxableAmount : (c.taxableAmount || ''),
+          taxAmount: f.taxAmount !== undefined ? f.taxAmount : (c.taxAmount || ''),
           gstr1: f.gstr1 || 'Pending', gstr1Arn: f.gstr1Arn || '', gstr1Date: f.gstr1Date || '',
           gstr3b: f.gstr3b || 'Pending', gstr3bArn: f.gstr3bArn || '', gstr3bDate: f.gstr3bDate || '',
           remarks: f.remarks !== undefined ? f.remarks : (c.remarks || '')
@@ -744,6 +746,7 @@
         current.editedRentAmount = true;
       }
       if (body.taxableAmount !== undefined) { current.taxableAmount = sanitizeAmount(body.taxableAmount); }
+      if (body.taxAmount !== undefined) { current.taxAmount = sanitizeAmount(body.taxAmount); }
       if (body.gstr1 !== undefined) current.gstr1 = body.gstr1;
       if (body.gstr1Arn !== undefined) current.gstr1Arn = body.gstr1Arn;
       if (body.gstr1Date !== undefined) current.gstr1Date = body.gstr1Date;
@@ -767,6 +770,7 @@
           mc.suggestedRentAmount = current.rentAmount;
         }
         if (body.taxableAmount !== undefined) mc.taxableAmount = current.taxableAmount;
+        if (body.taxAmount !== undefined) mc.taxAmount = current.taxAmount;
       }
 
       // Forward-propagate to subsequent months if not custom-overridden
@@ -813,6 +817,7 @@
           current.editedRentAmount = true;
         }
         if (updates.taxableAmount !== undefined) { current.taxableAmount = sanitizeAmount(updates.taxableAmount); }
+        if (updates.taxAmount !== undefined) { current.taxAmount = sanitizeAmount(updates.taxAmount); }
         if (updates.gstr1 !== undefined) current.gstr1 = updates.gstr1;
         if (updates.gstr1Arn !== undefined) current.gstr1Arn = updates.gstr1Arn;
         if (updates.gstr1Date !== undefined) current.gstr1Date = updates.gstr1Date;
@@ -905,6 +910,7 @@
             m3Gstr1: 'Pending', m3Gstr1Arn: '', m3Gstr1Date: '',
             gstr3b: 'Pending', gstr3bArn: '', gstr3bDate: '',
             taxableAmount: '',
+            taxAmount: '',
             remarks: (prevF && prevF.remarks) || c.remarks || ''
           };
           qFilings[c.id] = f;
@@ -920,6 +926,7 @@
           m3Gstr1: f.m3Gstr1 || 'Pending', m3Gstr1Arn: f.m3Gstr1Arn || '', m3Gstr1Date: f.m3Gstr1Date || '',
           gstr3b: f.gstr3b || 'Pending', gstr3bArn: f.gstr3bArn || '', gstr3bDate: f.gstr3bDate || '',
           taxableAmount: f.taxableAmount || '',
+          taxAmount: f.taxAmount || '',
           remarks: f.remarks !== undefined ? f.remarks : (c.remarks || '')
         };
       });
@@ -957,6 +964,7 @@
         current.gstr3b = body.gstr3b;
       }
       if (body.taxableAmount !== undefined) current.taxableAmount = sanitizeAmount(body.taxableAmount);
+      if (body.taxAmount !== undefined) current.taxAmount = sanitizeAmount(body.taxAmount);
       if (body.remarks !== undefined) current.remarks = body.remarks;
 
       state.qrmpFilings[quarter][clientId] = current;
@@ -967,6 +975,8 @@
         if (body.gst !== undefined) qc.gst = current.gst;
         if (body.rent !== undefined) qc.defaultRent = current.rent;
         if (body.rentAmount !== undefined) qc.rentAmount = current.rentAmount;
+        if (body.taxableAmount !== undefined) qc.taxableAmount = current.taxableAmount;
+        if (body.taxAmount !== undefined) qc.taxAmount = current.taxAmount;
       }
       await persistState();
       syncSingleQrmpFiling(quarter, clientId, current);
@@ -1100,6 +1110,7 @@
           c.suggestedRentAmount = c.rentAmount;
         }
         if (body.taxableAmount !== undefined) c.taxableAmount = sanitizeAmount(body.taxableAmount);
+        if (body.taxAmount !== undefined) c.taxAmount = sanitizeAmount(body.taxAmount);
         await persistState();
         if (isQrmp) syncSingleQrmpClient(c);
         else if (isComp) syncSingleCompositionClient(c);
@@ -1128,6 +1139,7 @@
         rentAmount: cleanRentAmt,
         suggestedRentAmount: cleanRentAmt,
         taxableAmount: sanitizeAmount(body.taxableAmount),
+        taxAmount: sanitizeAmount(body.taxAmount),
         category: body.category || 'Trader',
         taxRate: body.taxRate || '1%',
         remarks: (body.remarks || '').trim()
@@ -1395,6 +1407,7 @@
       default_rent: c.defaultRent || 'Rent',
       rent_amount: c.rentAmount !== undefined && c.rentAmount !== '' ? parseFloat(c.rentAmount) : null,
       taxable_amount: c.taxableAmount !== undefined && c.taxableAmount !== '' ? parseFloat(c.taxableAmount) : null,
+      tax_amount: c.taxAmount !== undefined && c.taxAmount !== '' ? parseFloat(c.taxAmount) : null,
       remarks: c.remarks || '', updated_at: new Date().toISOString()
     }));
     const monthlyFilingRows = [];
@@ -1407,6 +1420,7 @@
           rent_amount: f.rentAmount !== undefined && f.rentAmount !== '' ? parseFloat(f.rentAmount) : null,
           suggested_rent_amount: f.suggestedRentAmount !== undefined && f.suggestedRentAmount !== '' ? parseFloat(f.suggestedRentAmount) : null,
           taxable_amount: f.taxableAmount !== undefined && f.taxableAmount !== '' ? parseFloat(f.taxableAmount) : null,
+          tax_amount: f.taxAmount !== undefined && f.taxAmount !== '' ? parseFloat(f.taxAmount) : null,
           gstr1: f.gstr1 || 'Pending', gstr1_arn: f.gstr1Arn || '', gstr1_date: f.gstr1Date || '',
           gstr3b: f.gstr3b || 'Pending', gstr3b_arn: f.gstr3bArn || '', gstr3b_date: f.gstr3bDate || '',
           remarks: f.remarks || '', updated_at: new Date().toISOString()
@@ -1418,6 +1432,7 @@
       default_rent: c.defaultRent || 'Rent',
       rent_amount: c.rentAmount !== undefined && c.rentAmount !== '' ? parseFloat(c.rentAmount) : null,
       taxable_amount: c.taxableAmount !== undefined && c.taxableAmount !== '' ? parseFloat(c.taxableAmount) : null,
+      tax_amount: c.taxAmount !== undefined && c.taxAmount !== '' ? parseFloat(c.taxAmount) : null,
       remarks: c.remarks || '', updated_at: new Date().toISOString()
     }));
     const qrmpFilingRows = [];
@@ -1433,6 +1448,7 @@
           m3_gstr1: f.m3Gstr1 || 'Pending', m3_gstr1_arn: f.m3Gstr1Arn || '', m3_gstr1_date: f.m3Gstr1Date || '',
           gstr3b: f.gstr3b || 'Pending', gstr3b_arn: f.gstr3bArn || '', gstr3b_date: f.gstr3bDate || '',
           taxable_amount: f.taxableAmount !== undefined && f.taxableAmount !== '' ? parseFloat(f.taxableAmount) : null,
+          tax_amount: f.taxAmount !== undefined && f.taxAmount !== '' ? parseFloat(f.taxAmount) : null,
           remarks: f.remarks || '', updated_at: new Date().toISOString()
         });
       }
@@ -1522,6 +1538,7 @@
         rent_amount: current.rentAmount !== undefined && current.rentAmount !== '' ? parseFloat(current.rentAmount) : null,
         suggested_rent_amount: current.suggestedRentAmount !== undefined && current.suggestedRentAmount !== '' ? parseFloat(current.suggestedRentAmount) : null,
         taxable_amount: current.taxableAmount !== undefined && current.taxableAmount !== '' ? parseFloat(current.taxableAmount) : null,
+        tax_amount: current.taxAmount !== undefined && current.taxAmount !== '' ? parseFloat(current.taxAmount) : null,
         gstr1: current.gstr1 || 'Pending',
         gstr1_arn: current.gstr1Arn || '',
         gstr1_date: current.gstr1Date || '',
@@ -1560,6 +1577,7 @@
         gstr3b_arn: current.gstr3bArn || '',
         gstr3b_date: current.gstr3bDate || '',
         taxable_amount: current.taxableAmount !== undefined && current.taxableAmount !== '' ? parseFloat(current.taxableAmount) : null,
+        tax_amount: current.taxAmount !== undefined && current.taxAmount !== '' ? parseFloat(current.taxAmount) : null,
         remarks: current.remarks || '',
         updated_at: new Date().toISOString()
       };
@@ -1612,6 +1630,7 @@
         default_rent: client.defaultRent || 'Rent',
         rent_amount: client.rentAmount !== undefined && client.rentAmount !== '' ? parseFloat(client.rentAmount) : null,
         taxable_amount: client.taxableAmount !== undefined && client.taxableAmount !== '' ? parseFloat(client.taxableAmount) : null,
+        tax_amount: client.taxAmount !== undefined && client.taxAmount !== '' ? parseFloat(client.taxAmount) : null,
         remarks: client.remarks || '',
         updated_at: new Date().toISOString()
       };
@@ -1633,6 +1652,7 @@
         default_rent: client.defaultRent || 'Rent',
         rent_amount: client.rentAmount !== undefined && client.rentAmount !== '' ? parseFloat(client.rentAmount) : null,
         taxable_amount: client.taxableAmount !== undefined && client.taxableAmount !== '' ? parseFloat(client.taxableAmount) : null,
+        tax_amount: client.taxAmount !== undefined && client.taxAmount !== '' ? parseFloat(client.taxAmount) : null,
         remarks: client.remarks || '',
         updated_at: new Date().toISOString()
       };
@@ -1714,6 +1734,7 @@
         rent_amount: f.rentAmount !== undefined && f.rentAmount !== '' ? parseFloat(f.rentAmount) : null,
         suggested_rent_amount: f.suggestedRentAmount !== undefined && f.suggestedRentAmount !== '' ? parseFloat(f.suggestedRentAmount) : null,
         taxable_amount: f.taxableAmount !== undefined && f.taxableAmount !== '' ? parseFloat(f.taxableAmount) : null,
+        tax_amount: f.taxAmount !== undefined && f.taxAmount !== '' ? parseFloat(f.taxAmount) : null,
         gstr1: f.gstr1 || 'Pending',
         gstr1_arn: f.gstr1Arn || '',
         gstr1_date: f.gstr1Date || '',
@@ -1753,6 +1774,7 @@
           gstr3b_arn: f.gstr3bArn || '',
           gstr3b_date: f.gstr3bDate || '',
           taxable_amount: f.taxableAmount !== undefined && f.taxableAmount !== '' ? parseFloat(f.taxableAmount) : null,
+          tax_amount: f.taxAmount !== undefined && f.taxAmount !== '' ? parseFloat(f.taxAmount) : null,
           remarks: f.remarks || '',
           updated_at: new Date().toISOString()
         });
