@@ -1133,13 +1133,17 @@
           </label>
 
           <label class="export-option-card" id="exportCardAll" for="exportScopeAll">
-            <input type="radio" name="exportExcelScope" id="exportScopeAll" value="all" class="export-option-radio">
+            <input type="radio" name="exportExcelScope" id="exportScopeAll" value="fy" class="export-option-radio">
             <div class="export-option-content">
               <div class="export-option-title-row">
-                <span class="export-option-title" id="exportAllLabel">All Months (One Workbook)</span>
+                <span class="export-option-title" id="exportAllLabel">Financial Year</span>
                 <span class="export-option-badge export-option-badge-all">Multi-Sheet</span>
               </div>
-              <p class="export-option-desc" id="exportAllDesc">Includes a consolidated Summary sheet with grand totals plus a separate sheet for every available month.</p>
+              <p class="export-option-desc" id="exportAllDesc">Includes a Summary sheet with grand totals plus a separate sheet for each period in that financial year.</p>
+              <div class="export-select-wrap">
+                <label for="exportExcelFySelect" class="export-select-label export-select-label-fy">Select financial year</label>
+                <select id="exportExcelFySelect" class="export-period-select" disabled></select>
+              </div>
             </div>
           </label>
 

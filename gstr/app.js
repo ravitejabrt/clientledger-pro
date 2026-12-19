@@ -3092,9 +3092,45 @@
       }
     }
 
+    function getPeriodFinancialYear(scheme, periodName) {
+      if (scheme === 'monthly') {
+        const p = parseMonthYear(periodName);
+        if (!p) return null;
+        const startYear = p.monthIndex >= 3 ? p.year : p.year - 1;
+        return `${startYear}-${String((startYear + 1) % 100).padStart(2, '0')}`;
+      }
+      // QRMP / Composition quarters (Indian FY: Q2-Q4 belong to that year, Q1 JAN-MAR belongs to previous start year)
+      const upper = String(periodName || '').toUpperCase();
+      const yMatch = upper.match(/20\d{2}/);
+      if (!yMatch) return null;
+      const year = parseInt(yMatch[0], 10);
+      let qNum = null;
+      if (upper.includes('Q1') || upper.includes('JAN')) qNum = 1;
+      else if (upper.includes('Q2') || upper.includes('APR')) qNum = 2;
+      else if (upper.includes('Q3') || upper.includes('JUL')) qNum = 3;
+      else if (upper.includes('Q4') || upper.includes('OCT')) qNum = 4;
+      if (!qNum) return null;
+      const startYear = qNum === 1 ? year - 1 : year;
+      return `${startYear}-${String((startYear + 1) % 100).padStart(2, '0')}`;
+    }
+
+    function getAvailableFinancialYears(scheme, periods) {
+      const map = new Map();
+      (periods || []).forEach(p => {
+        const fy = getPeriodFinancialYear(scheme, p.name);
+        if (!fy) return;
+        if (!map.has(fy)) map.set(fy, []);
+        map.get(fy).push(p);
+      });
+      return Array.from(map.entries())
+        .sort((a, b) => a[0].localeCompare(b[0]))
+        .map(([fy, list]) => ({ fy, periods: list }));
+    }
+
     function openExportExcelModal() {
       const modal = document.getElementById('modalExportExcel');
       const selectEl = document.getElementById('exportExcelPeriodSelect');
+      const fySelectEl = document.getElementById('exportExcelFySelect');
       const titleEl = document.getElementById('modalExportExcelTitle');
       const singleLabel = document.getElementById('exportSingleLabel');
       const allLabel = document.getElementById('exportAllLabel');
@@ -3109,6 +3145,7 @@
 
       if (singleRadio) singleRadio.checked = true;
       selectEl.disabled = false;
+      if (fySelectEl) fySelectEl.disabled = true;
       const cardSingle = document.getElementById('exportCardSingle');
       const cardAll = document.getElementById('exportCardAll');
       if (cardSingle) cardSingle.classList.add('is-selected');
@@ -3116,32 +3153,45 @@
 
       let periods = [];
       let activePeriod = '';
+      let unitWord = 'month';
       if (currentScheme === 'monthly') {
         periods = getAvailableMonthlyReturnPeriods();
         activePeriod = currentMonth;
+        unitWord = 'month';
         if (titleEl) titleEl.textContent = 'Export Monthly Returns to Excel (.xlsx)';
         if (singleLabel) singleLabel.textContent = 'Single Month';
-        if (allLabel) allLabel.textContent = `All Months (${periods.length} Months — One Workbook)`;
-        if (allDesc) allDesc.textContent = 'Creates a Summary sheet plus a separate sheet for every available month.';
+        if (allLabel) allLabel.textContent = 'Financial Year (One Workbook)';
+        if (allDesc) allDesc.textContent = 'Includes a Summary sheet with grand totals plus a separate sheet for every month in the selected financial year.';
       } else if (currentScheme === 'qrmp') {
         periods = getAvailableQrmpQuarters();
         activePeriod = currentQrmpQuarter;
+        unitWord = 'quarter';
         if (titleEl) titleEl.textContent = 'Export QRMP Returns to Excel (.xlsx)';
         if (singleLabel) singleLabel.textContent = 'Single Quarter';
-        if (allLabel) allLabel.textContent = `All Quarters (${periods.length} Quarters — One Workbook)`;
-        if (allDesc) allDesc.textContent = 'Creates a Summary sheet plus a separate sheet for every available QRMP quarter.';
+        if (allLabel) allLabel.textContent = 'Financial Year (One Workbook)';
+        if (allDesc) allDesc.textContent = 'Includes a Summary sheet with grand totals plus a separate sheet for every QRMP quarter in the selected financial year.';
       } else if (currentScheme === 'composition') {
         periods = getAvailableCompositionQuarters();
         activePeriod = currentCompositionQuarter;
+        unitWord = 'quarter';
         if (titleEl) titleEl.textContent = 'Export Composition Returns to Excel (.xlsx)';
         if (singleLabel) singleLabel.textContent = 'Single Quarter';
-        if (allLabel) allLabel.textContent = `All Quarters (${periods.length} Quarters — One Workbook)`;
-        if (allDesc) allDesc.textContent = 'Creates a Summary sheet plus a separate sheet for every available Composition quarter.';
+        if (allLabel) allLabel.textContent = 'Financial Year (One Workbook)';
+        if (allDesc) allDesc.textContent = 'Includes a Summary sheet with grand totals plus a separate sheet for every Composition quarter in the selected financial year.';
       }
 
       selectEl.innerHTML = periods.map(p =>
         `<option value="${escapeHtml(p.name)}" ${p.name === activePeriod ? 'selected' : ''}>${escapeHtml(p.name)}</option>`
       ).join('');
+
+      if (fySelectEl) {
+        const fyGroups = getAvailableFinancialYears(currentScheme, periods);
+        const activeFy = getPeriodFinancialYear(currentScheme, activePeriod);
+        fySelectEl.innerHTML = fyGroups.map(g => {
+          const plural = g.periods.length === 1 ? unitWord : `${unitWord}s`;
+          return `<option value="${escapeHtml(g.fy)}" ${g.fy === activeFy ? 'selected' : ''}>FY ${escapeHtml(g.fy)} (${g.periods.length} ${plural})</option>`;
+        }).join('');
+      }
 
       modal.style.display = 'flex';
     }
@@ -3165,15 +3215,14 @@
     document.querySelectorAll('input[name="exportExcelScope"]').forEach(radio => {
       radio.addEventListener('change', () => {
         const selectEl = document.getElementById('exportExcelPeriodSelect');
-        const isAll = (radio.value === 'all' && radio.checked);
-        if (selectEl) {
-          selectEl.disabled = isAll;
-        }
+        const fySelectEl = document.getElementById('exportExcelFySelect');
         const cardSingle = document.getElementById('exportCardSingle');
         const cardAll = document.getElementById('exportCardAll');
-        const allChecked = Boolean(document.getElementById('exportScopeAll')?.checked);
-        if (cardSingle) cardSingle.classList.toggle('is-selected', !allChecked);
-        if (cardAll) cardAll.classList.toggle('is-selected', allChecked);
+        const fyChecked = Boolean(document.getElementById('exportScopeAll')?.checked);
+        if (selectEl) selectEl.disabled = fyChecked;
+        if (fySelectEl) fySelectEl.disabled = !fyChecked;
+        if (cardSingle) cardSingle.classList.toggle('is-selected', !fyChecked);
+        if (cardAll) cardAll.classList.toggle('is-selected', fyChecked);
       });
     });
 
@@ -3181,14 +3230,15 @@
     if (btnConfirmExportExcel) {
       btnConfirmExportExcel.addEventListener('click', async () => {
         const modal = document.getElementById('modalExportExcel');
-        const scopeAll = document.getElementById('exportScopeAll')?.checked;
+        const scopeFy = document.getElementById('exportScopeAll')?.checked;
         const selectedPeriod = document.getElementById('exportExcelPeriodSelect')?.value || '';
+        const selectedFy = document.getElementById('exportExcelFySelect')?.value || '';
         const prevHtml = btnConfirmExportExcel.innerHTML;
         btnConfirmExportExcel.disabled = true;
         btnConfirmExportExcel.textContent = 'Exporting...';
 
         try {
-          if (!scopeAll) {
+          if (!scopeFy) {
             const target = selectedPeriod || (currentScheme === 'monthly' ? currentMonth : (currentScheme === 'qrmp' ? currentQrmpQuarter : currentCompositionQuarter));
             const filings = await fetchLiveFilingsForExport(currentScheme, target);
             const exp = buildLiveExportData(currentScheme, target, filings);
@@ -3201,19 +3251,25 @@
             return;
           }
 
-          // ALL PERIODS: multi-sheet workbook
+          // FINANCIAL YEAR: multi-sheet workbook for selected FY only
           if (!(window.XLSX && window.XLSX.utils)) {
             showToast('Excel library unavailable offline. Please select a single period to export CSV.');
             return;
           }
 
-          let periods = [];
-          if (currentScheme === 'monthly') periods = getAvailableMonthlyReturnPeriods();
-          else if (currentScheme === 'qrmp') periods = getAvailableQrmpQuarters();
-          else if (currentScheme === 'composition') periods = getAvailableCompositionQuarters();
+          let allPeriods = [];
+          if (currentScheme === 'monthly') allPeriods = getAvailableMonthlyReturnPeriods();
+          else if (currentScheme === 'qrmp') allPeriods = getAvailableQrmpQuarters();
+          else if (currentScheme === 'composition') allPeriods = getAvailableCompositionQuarters();
 
+          if (!selectedFy) {
+            showToast('Please select a financial year.');
+            return;
+          }
+
+          const periods = allPeriods.filter(p => getPeriodFinancialYear(currentScheme, p.name) === selectedFy);
           if (!periods || periods.length === 0) {
-            showToast('No available periods found to export.');
+            showToast(`No available periods found for FY ${selectedFy}.`);
             return;
           }
 
@@ -3238,6 +3294,7 @@
           let summaryRows = [];
           let grandRent = 0, grandTaxable = 0, grandTax = 0;
           if (currentScheme === 'monthly') {
+            summaryRows.push([`FINANCIAL YEAR: FY ${selectedFy}`, '', '', '', '', '', '']);
             summaryRows.push(['MONTH', 'TOTAL SHOPS', 'GSTR-1 FILED', 'GSTR-3B FILED', 'TOTAL RENT (Rs)', 'TOTAL TAXABLE AMOUNT (Rs)', 'TOTAL TAX AMOUNT (Rs)']);
             sheetExports.forEach(exp => {
               const s = exp.stats || {};
@@ -3248,6 +3305,7 @@
             });
             summaryRows.push(['GRAND TOTAL', '', '', '', Math.round(grandRent * 100) / 100, Math.round(grandTaxable * 100) / 100, Math.round(grandTax * 100) / 100]);
           } else if (currentScheme === 'qrmp') {
+            summaryRows.push([`FINANCIAL YEAR: FY ${selectedFy}`, '', '', '', '', '', '', '', '']);
             summaryRows.push(['QUARTER', 'TOTAL COMPANIES', 'M1 FILED', 'M2 FILED', 'M3 FILED', 'GSTR-3B FILED', 'TOTAL RENT (Rs)', 'TOTAL TAXABLE AMOUNT (Rs)', 'TOTAL TAX AMOUNT (Rs)']);
             sheetExports.forEach(exp => {
               const s = exp.stats || {};
@@ -3258,6 +3316,7 @@
             });
             summaryRows.push(['GRAND TOTAL', '', '', '', '', '', Math.round(grandRent * 100) / 100, Math.round(grandTaxable * 100) / 100, Math.round(grandTax * 100) / 100]);
           } else if (currentScheme === 'composition') {
+            summaryRows.push([`FINANCIAL YEAR: FY ${selectedFy}`, '', '', '', '', '', '']);
             summaryRows.push(['QUARTER', 'TOTAL DEALERS', 'CMP-08 FILED', 'GSTR-4 FILED', 'TOTAL RENT (Rs)', 'TOTAL TAXABLE TURNOVER (Rs)', 'TOTAL TAX AMOUNT (Rs)']);
             sheetExports.forEach(exp => {
               const s = exp.stats || {};
@@ -3273,7 +3332,7 @@
           sumWs['!cols'] = computeColWidths(summaryRows);
           window.XLSX.utils.book_append_sheet(wb, sumWs, 'Summary');
 
-          // Append one sheet per period
+          // Append one sheet per period in the selected FY
           sheetExports.forEach(exp => {
             const ws = window.XLSX.utils.aoa_to_sheet(exp.rows);
             ws['!cols'] = computeColWidths(exp.rows);
@@ -3281,9 +3340,9 @@
           });
 
           const schemeTag = currentScheme === 'monthly' ? 'Monthly' : (currentScheme === 'qrmp' ? 'QRMP' : 'Composition');
-          const filename = `ALL_${schemeTag}_GST_Returns_${new Date().toISOString().slice(0, 10)}.xlsx`;
+          const filename = `${schemeTag}_FY_${selectedFy.replace('-', '_')}_GST_Returns.xlsx`;
           window.XLSX.writeFile(wb, filename);
-          showToast(`✓ Exported all ${sheetExports.length} ${schemeTag} sheets to Excel!`);
+          showToast(`✓ Exported ${schemeTag} FY ${selectedFy} (${sheetExports.length} sheets) to Excel!`);
           if (modal) modal.style.display = 'none';
         } catch (err) {
           showToast('Export failed: ' + (err.message || err));
