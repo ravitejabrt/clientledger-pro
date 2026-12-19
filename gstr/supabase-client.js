@@ -30,6 +30,11 @@
   let syncPollInterval = null;
   let onRemoteUpdateCallback = null;
 
+  // GSTR has FULL ACCESS for admin, gstr, and viewer roles.
+  function isViewerMode() {
+    return false;
+  }
+
   // Sanitize monetary/numeric input while preserving up to 2 decimal places
   function sanitizeAmount(val) {
     if (val === null || val === undefined) return '';
@@ -409,7 +414,7 @@
   }
 
   async function pullLatestIfRemoteNewer(silent = true) {
-    if (!supabase || !isConnected || persistInFlight) return false;
+    if (!supabase || !isConnected || persistInFlight || isViewerMode()) return false;
     try {
       const { data: meta, error: metaErr } = await supabase
         .from('brt_app_state')
@@ -768,7 +773,15 @@
   // --- API ROUTE INTERCEPTOR ---
   // Mirrors exact server.js behavior directly in the browser!
   async function handleApiRequest(endpoint, options = {}) {
-    if (!cachedState) {
+    const method = (options.method || 'GET').toUpperCase();
+    const viewer = isViewerMode();
+
+    // Hard block all writes for read-only viewer users
+    if (viewer && method !== 'GET') {
+      return { success: false, error: 'Read-only access: editing is disabled for viewer accounts.' };
+    }
+
+    if (!cachedState && !viewer) {
       try {
         const stored = localStorage.getItem('brt_app_state_backup');
         if (stored) {
@@ -793,7 +806,6 @@
     }
 
     const state = cachedState;
-    const method = (options.method || 'GET').toUpperCase();
     const urlObj = new URL(endpoint, 'https://dummy.local');
     const pathname = urlObj.pathname;
     const body = options.body ? (typeof options.body === 'string' ? JSON.parse(options.body) : options.body) : {};
@@ -1360,6 +1372,7 @@
   }
 
   function openSettingsModal() {
+    if (isViewerMode()) return;
     let modal = document.getElementById('modalSupabaseConfig');
     if (!modal) {
       modal = document.createElement('div');
@@ -1663,7 +1676,7 @@
 
   // --- AUTOMATIC TABLE SEEDING CHECK ---
   async function checkAndAutoSeedRelationalTables() {
-    if (!supabase || !cachedState) return;
+    if (!supabase || !cachedState || isViewerMode()) return;
     try {
       const clientTarget = (cachedState.clients || []).length || 63;
       const seededCount = localStorage.getItem('brt_relational_seeded_count');
@@ -1990,6 +2003,7 @@
     init,
     isConfigured: () => getCredentials().isConfigured,
     isConnected: () => isConnected,
+    isViewer: () => isViewerMode(),
     handleApiRequest,
     onRemoteUpdate: (fn) => { onRemoteUpdateCallback = fn; },
     openSettingsModal,

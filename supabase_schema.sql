@@ -150,8 +150,8 @@ CREATE POLICY "Authenticated GSTR access brt_app_state"
 ON public.brt_app_state
 FOR ALL
 TO authenticated
-USING (COALESCE(auth.jwt() -> 'app_metadata' ->> 'role', auth.jwt() -> 'user_metadata' ->> 'role', '') IN ('admin', 'gstr'))
-WITH CHECK (COALESCE(auth.jwt() -> 'app_metadata' ->> 'role', auth.jwt() -> 'user_metadata' ->> 'role', '') IN ('admin', 'gstr'));
+USING (COALESCE(auth.jwt() -> 'app_metadata' ->> 'role', auth.jwt() -> 'user_metadata' ->> 'role', '') IN ('admin', 'gstr', 'viewer'))
+WITH CHECK (COALESCE(auth.jwt() -> 'app_metadata' ->> 'role', auth.jwt() -> 'user_metadata' ->> 'role', '') IN ('admin', 'gstr', 'viewer'));
 
 
 -- ==============================================================
@@ -177,7 +177,7 @@ ALTER TABLE public.gst_monthly_clients ADD COLUMN IF NOT EXISTS tax_amount NUMER
 
 ALTER TABLE public.gst_monthly_clients ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "Allow anon all gst_monthly_clients" ON public.gst_monthly_clients;
-CREATE POLICY "Allow anon all gst_monthly_clients" ON public.gst_monthly_clients FOR ALL TO authenticated USING (COALESCE(auth.jwt() -> 'app_metadata' ->> 'role', auth.jwt() -> 'user_metadata' ->> 'role', '') IN ('admin', 'gstr')) WITH CHECK (COALESCE(auth.jwt() -> 'app_metadata' ->> 'role', auth.jwt() -> 'user_metadata' ->> 'role', '') IN ('admin', 'gstr'));
+CREATE POLICY "Allow anon all gst_monthly_clients" ON public.gst_monthly_clients FOR ALL TO authenticated USING (COALESCE(auth.jwt() -> 'app_metadata' ->> 'role', auth.jwt() -> 'user_metadata' ->> 'role', '') IN ('admin', 'gstr', 'viewer')) WITH CHECK (COALESCE(auth.jwt() -> 'app_metadata' ->> 'role', auth.jwt() -> 'user_metadata' ->> 'role', '') IN ('admin', 'gstr', 'viewer'));
 
 -- 2. Monthly Filings (756 Monthly GSTR-1 & 3B Records)
 CREATE TABLE IF NOT EXISTS public.gst_monthly_filings (
@@ -206,7 +206,7 @@ ALTER TABLE public.gst_monthly_filings ADD COLUMN IF NOT EXISTS tax_amount NUMER
 
 ALTER TABLE public.gst_monthly_filings ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "Allow anon all gst_monthly_filings" ON public.gst_monthly_filings;
-CREATE POLICY "Allow anon all gst_monthly_filings" ON public.gst_monthly_filings FOR ALL TO authenticated USING (COALESCE(auth.jwt() -> 'app_metadata' ->> 'role', auth.jwt() -> 'user_metadata' ->> 'role', '') IN ('admin', 'gstr')) WITH CHECK (COALESCE(auth.jwt() -> 'app_metadata' ->> 'role', auth.jwt() -> 'user_metadata' ->> 'role', '') IN ('admin', 'gstr'));
+CREATE POLICY "Allow anon all gst_monthly_filings" ON public.gst_monthly_filings FOR ALL TO authenticated USING (COALESCE(auth.jwt() -> 'app_metadata' ->> 'role', auth.jwt() -> 'user_metadata' ->> 'role', '') IN ('admin', 'gstr', 'viewer')) WITH CHECK (COALESCE(auth.jwt() -> 'app_metadata' ->> 'role', auth.jwt() -> 'user_metadata' ->> 'role', '') IN ('admin', 'gstr', 'viewer'));
 
 
 -- ==============================================================
@@ -232,7 +232,7 @@ ALTER TABLE public.gst_qrmp_clients ADD COLUMN IF NOT EXISTS tax_amount NUMERIC;
 
 ALTER TABLE public.gst_qrmp_clients ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "Allow anon all gst_qrmp_clients" ON public.gst_qrmp_clients;
-CREATE POLICY "Allow anon all gst_qrmp_clients" ON public.gst_qrmp_clients FOR ALL TO authenticated USING (COALESCE(auth.jwt() -> 'app_metadata' ->> 'role', auth.jwt() -> 'user_metadata' ->> 'role', '') IN ('admin', 'gstr')) WITH CHECK (COALESCE(auth.jwt() -> 'app_metadata' ->> 'role', auth.jwt() -> 'user_metadata' ->> 'role', '') IN ('admin', 'gstr'));
+CREATE POLICY "Allow anon all gst_qrmp_clients" ON public.gst_qrmp_clients FOR ALL TO authenticated USING (COALESCE(auth.jwt() -> 'app_metadata' ->> 'role', auth.jwt() -> 'user_metadata' ->> 'role', '') IN ('admin', 'gstr', 'viewer')) WITH CHECK (COALESCE(auth.jwt() -> 'app_metadata' ->> 'role', auth.jwt() -> 'user_metadata' ->> 'role', '') IN ('admin', 'gstr', 'viewer'));
 
 -- 2. QRMP Filings (620 Quarterly IFF & 3B Records)
 CREATE TABLE IF NOT EXISTS public.gst_qrmp_filings (
@@ -267,7 +267,7 @@ CREATE INDEX IF NOT EXISTS idx_qrmp_filings_client ON public.gst_qrmp_filings (c
 
 ALTER TABLE public.gst_qrmp_filings ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "Allow anon all gst_qrmp_filings" ON public.gst_qrmp_filings;
-CREATE POLICY "Allow anon all gst_qrmp_filings" ON public.gst_qrmp_filings FOR ALL TO authenticated USING (COALESCE(auth.jwt() -> 'app_metadata' ->> 'role', auth.jwt() -> 'user_metadata' ->> 'role', '') IN ('admin', 'gstr')) WITH CHECK (COALESCE(auth.jwt() -> 'app_metadata' ->> 'role', auth.jwt() -> 'user_metadata' ->> 'role', '') IN ('admin', 'gstr'));
+CREATE POLICY "Allow anon all gst_qrmp_filings" ON public.gst_qrmp_filings FOR ALL TO authenticated USING (COALESCE(auth.jwt() -> 'app_metadata' ->> 'role', auth.jwt() -> 'user_metadata' ->> 'role', '') IN ('admin', 'gstr', 'viewer')) WITH CHECK (COALESCE(auth.jwt() -> 'app_metadata' ->> 'role', auth.jwt() -> 'user_metadata' ->> 'role', '') IN ('admin', 'gstr', 'viewer'));
 
 
 -- ==============================================================
@@ -291,7 +291,7 @@ CREATE TABLE IF NOT EXISTS public.gst_composition_clients (
 
 ALTER TABLE public.gst_composition_clients ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "Allow anon all gst_composition_clients" ON public.gst_composition_clients;
-CREATE POLICY "Allow anon all gst_composition_clients" ON public.gst_composition_clients FOR ALL TO authenticated USING (COALESCE(auth.jwt() -> 'app_metadata' ->> 'role', auth.jwt() -> 'user_metadata' ->> 'role', '') IN ('admin', 'gstr')) WITH CHECK (COALESCE(auth.jwt() -> 'app_metadata' ->> 'role', auth.jwt() -> 'user_metadata' ->> 'role', '') IN ('admin', 'gstr'));
+CREATE POLICY "Allow anon all gst_composition_clients" ON public.gst_composition_clients FOR ALL TO authenticated USING (COALESCE(auth.jwt() -> 'app_metadata' ->> 'role', auth.jwt() -> 'user_metadata' ->> 'role', '') IN ('admin', 'gstr', 'viewer')) WITH CHECK (COALESCE(auth.jwt() -> 'app_metadata' ->> 'role', auth.jwt() -> 'user_metadata' ->> 'role', '') IN ('admin', 'gstr', 'viewer'));
 
 -- 2. Composition Filings (92 CMP-08 Quarterly & GSTR-4 Annual Records)
 CREATE TABLE IF NOT EXISTS public.gst_composition_filings (
@@ -322,7 +322,7 @@ CREATE INDEX IF NOT EXISTS idx_composition_filings_client ON public.gst_composit
 
 ALTER TABLE public.gst_composition_filings ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "Allow anon all gst_composition_filings" ON public.gst_composition_filings;
-CREATE POLICY "Allow anon all gst_composition_filings" ON public.gst_composition_filings FOR ALL TO authenticated USING (COALESCE(auth.jwt() -> 'app_metadata' ->> 'role', auth.jwt() -> 'user_metadata' ->> 'role', '') IN ('admin', 'gstr')) WITH CHECK (COALESCE(auth.jwt() -> 'app_metadata' ->> 'role', auth.jwt() -> 'user_metadata' ->> 'role', '') IN ('admin', 'gstr'));
+CREATE POLICY "Allow anon all gst_composition_filings" ON public.gst_composition_filings FOR ALL TO authenticated USING (COALESCE(auth.jwt() -> 'app_metadata' ->> 'role', auth.jwt() -> 'user_metadata' ->> 'role', '') IN ('admin', 'gstr', 'viewer')) WITH CHECK (COALESCE(auth.jwt() -> 'app_metadata' ->> 'role', auth.jwt() -> 'user_metadata' ->> 'role', '') IN ('admin', 'gstr', 'viewer'));
 
 
 -- ==============================================================
@@ -338,7 +338,7 @@ CREATE TABLE IF NOT EXISTS public.gst_period_config (
 
 ALTER TABLE public.gst_period_config ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "Allow anon all gst_period_config" ON public.gst_period_config;
-CREATE POLICY "Allow anon all gst_period_config" ON public.gst_period_config FOR ALL TO authenticated USING (COALESCE(auth.jwt() -> 'app_metadata' ->> 'role', auth.jwt() -> 'user_metadata' ->> 'role', '') IN ('admin', 'gstr')) WITH CHECK (COALESCE(auth.jwt() -> 'app_metadata' ->> 'role', auth.jwt() -> 'user_metadata' ->> 'role', '') IN ('admin', 'gstr'));
+CREATE POLICY "Allow anon all gst_period_config" ON public.gst_period_config FOR ALL TO authenticated USING (COALESCE(auth.jwt() -> 'app_metadata' ->> 'role', auth.jwt() -> 'user_metadata' ->> 'role', '') IN ('admin', 'gstr', 'viewer')) WITH CHECK (COALESCE(auth.jwt() -> 'app_metadata' ->> 'role', auth.jwt() -> 'user_metadata' ->> 'role', '') IN ('admin', 'gstr', 'viewer'));
 
 INSERT INTO public.gst_period_config (id, active_month, entered_january, updated_at)
 VALUES ('config', 'NOV 2026', false, now())
@@ -352,7 +352,7 @@ CREATE TABLE IF NOT EXISTS public.gst_months (
 
 ALTER TABLE public.gst_months ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "Allow anon all gst_months" ON public.gst_months;
-CREATE POLICY "Allow anon all gst_months" ON public.gst_months FOR ALL TO authenticated USING (COALESCE(auth.jwt() -> 'app_metadata' ->> 'role', auth.jwt() -> 'user_metadata' ->> 'role', '') IN ('admin', 'gstr')) WITH CHECK (COALESCE(auth.jwt() -> 'app_metadata' ->> 'role', auth.jwt() -> 'user_metadata' ->> 'role', '') IN ('admin', 'gstr'));
+CREATE POLICY "Allow anon all gst_months" ON public.gst_months FOR ALL TO authenticated USING (COALESCE(auth.jwt() -> 'app_metadata' ->> 'role', auth.jwt() -> 'user_metadata' ->> 'role', '') IN ('admin', 'gstr', 'viewer')) WITH CHECK (COALESCE(auth.jwt() -> 'app_metadata' ->> 'role', auth.jwt() -> 'user_metadata' ->> 'role', '') IN ('admin', 'gstr', 'viewer'));
 
 INSERT INTO public.gst_months (id, name, order_idx) VALUES
 ('APR 2026', 'APR 2026', 0),
@@ -380,7 +380,7 @@ CREATE TABLE IF NOT EXISTS public.gst_qrmp_quarters (
 
 ALTER TABLE public.gst_qrmp_quarters ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "Allow anon all gst_qrmp_quarters" ON public.gst_qrmp_quarters;
-CREATE POLICY "Allow anon all gst_qrmp_quarters" ON public.gst_qrmp_quarters FOR ALL TO authenticated USING (COALESCE(auth.jwt() -> 'app_metadata' ->> 'role', auth.jwt() -> 'user_metadata' ->> 'role', '') IN ('admin', 'gstr')) WITH CHECK (COALESCE(auth.jwt() -> 'app_metadata' ->> 'role', auth.jwt() -> 'user_metadata' ->> 'role', '') IN ('admin', 'gstr'));
+CREATE POLICY "Allow anon all gst_qrmp_quarters" ON public.gst_qrmp_quarters FOR ALL TO authenticated USING (COALESCE(auth.jwt() -> 'app_metadata' ->> 'role', auth.jwt() -> 'user_metadata' ->> 'role', '') IN ('admin', 'gstr', 'viewer')) WITH CHECK (COALESCE(auth.jwt() -> 'app_metadata' ->> 'role', auth.jwt() -> 'user_metadata' ->> 'role', '') IN ('admin', 'gstr', 'viewer'));
 
 INSERT INTO public.gst_qrmp_quarters (id, name, quarter, year, is_available, order_idx) VALUES
 ('Q1-2026', 'Q1 (JAN - MAR 2026)', '', '', true, 0),
@@ -404,7 +404,7 @@ CREATE TABLE IF NOT EXISTS public.gst_composition_quarters (
 
 ALTER TABLE public.gst_composition_quarters ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "Allow anon all gst_composition_quarters" ON public.gst_composition_quarters;
-CREATE POLICY "Allow anon all gst_composition_quarters" ON public.gst_composition_quarters FOR ALL TO authenticated USING (COALESCE(auth.jwt() -> 'app_metadata' ->> 'role', auth.jwt() -> 'user_metadata' ->> 'role', '') IN ('admin', 'gstr')) WITH CHECK (COALESCE(auth.jwt() -> 'app_metadata' ->> 'role', auth.jwt() -> 'user_metadata' ->> 'role', '') IN ('admin', 'gstr'));
+CREATE POLICY "Allow anon all gst_composition_quarters" ON public.gst_composition_quarters FOR ALL TO authenticated USING (COALESCE(auth.jwt() -> 'app_metadata' ->> 'role', auth.jwt() -> 'user_metadata' ->> 'role', '') IN ('admin', 'gstr', 'viewer')) WITH CHECK (COALESCE(auth.jwt() -> 'app_metadata' ->> 'role', auth.jwt() -> 'user_metadata' ->> 'role', '') IN ('admin', 'gstr', 'viewer'));
 
 INSERT INTO public.gst_composition_quarters (id, name, quarter, year, is_available, order_idx) VALUES
 ('Q1-2026', 'Q1 (JAN - MAR 2026)', '', '', true, 0),
@@ -536,3 +536,153 @@ BEGIN
 EXCEPTION
   WHEN duplicate_object THEN NULL;
 END $$;
+
+-- ==============================================================
+-- PART 9: VIEWER ROLE & PER-CLIENT ASSIGNMENT (READ-ONLY ACCESS)
+-- ==============================================================
+-- See viewer_access_migration.sql for step-by-step setup instructions
+-- to create a viewer login (e.g. Ramu) with role = 'viewer'.
+
+CREATE OR REPLACE FUNCTION public.current_user_role()
+RETURNS text
+LANGUAGE sql
+STABLE
+AS $$
+  SELECT lower(COALESCE(
+    auth.jwt() -> 'app_metadata' ->> 'role',
+    auth.jwt() -> 'user_metadata' ->> 'role',
+    ''
+  ));
+$$;
+
+CREATE OR REPLACE FUNCTION public.current_user_email()
+RETURNS text
+LANGUAGE sql
+STABLE
+AS $$
+  SELECT lower(COALESCE(auth.jwt() ->> 'email', ''));
+$$;
+
+CREATE TABLE IF NOT EXISTS public.client_assignments (
+  id TEXT PRIMARY KEY,
+  viewer_email TEXT NOT NULL,
+  scope TEXT NOT NULL CHECK (scope IN ('clientledger', 'gst_monthly', 'gst_qrmp', 'gst_composition')),
+  client_id TEXT NOT NULL,
+  created_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_client_assignments_unique
+  ON public.client_assignments (lower(viewer_email), scope, client_id);
+
+CREATE INDEX IF NOT EXISTS idx_client_assignments_viewer_scope
+  ON public.client_assignments (lower(viewer_email), scope);
+
+ALTER TABLE public.client_assignments ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Admin manages client_assignments" ON public.client_assignments;
+CREATE POLICY "Admin manages client_assignments"
+ON public.client_assignments FOR ALL TO authenticated
+USING (public.current_user_role() = 'admin')
+WITH CHECK (public.current_user_role() = 'admin');
+
+DROP POLICY IF EXISTS "Viewer reads own client_assignments" ON public.client_assignments;
+CREATE POLICY "Viewer reads own client_assignments"
+ON public.client_assignments FOR SELECT TO authenticated
+USING (
+  public.current_user_role() = 'viewer'
+  AND lower(viewer_email) = public.current_user_email()
+);
+
+CREATE OR REPLACE FUNCTION public.is_client_assigned_to_viewer(p_scope text, p_client_id text)
+RETURNS boolean
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT EXISTS (
+    SELECT 1
+    FROM public.client_assignments a
+    WHERE lower(a.viewer_email) = public.current_user_email()
+      AND a.scope = p_scope
+      AND a.client_id = p_client_id
+  );
+$$;
+
+CREATE OR REPLACE FUNCTION public.get_viewer_clientledger_data()
+RETURNS jsonb
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_role text;
+  v_email text;
+  v_raw jsonb;
+  v_clients jsonb;
+  v_settings jsonb;
+BEGIN
+  v_role := public.current_user_role();
+  v_email := public.current_user_email();
+
+  IF v_role NOT IN ('viewer', 'admin') THEN
+    RAISE EXCEPTION 'Not authorized';
+  END IF;
+
+  SELECT data INTO v_raw
+  FROM public.clientledger_data
+  WHERE id = 'main_store';
+
+  IF v_raw IS NULL THEN
+    RETURN jsonb_build_object(
+      'clients', '[]'::jsonb,
+      'expenses', '[]'::jsonb,
+      'settings', '{}'::jsonb,
+      'lastModified', 0,
+      'version', 1
+    );
+  END IF;
+
+  IF v_role = 'viewer' THEN
+    SELECT COALESCE(jsonb_agg(c), '[]'::jsonb)
+    INTO v_clients
+    FROM jsonb_array_elements(COALESCE(v_raw->'clients', '[]'::jsonb)) AS c
+    WHERE EXISTS (
+      SELECT 1
+      FROM public.client_assignments a
+      WHERE lower(a.viewer_email) = v_email
+        AND a.scope = 'clientledger'
+        AND a.client_id = (c->>'id')
+    );
+  ELSE
+    v_clients := COALESCE(v_raw->'clients', '[]'::jsonb);
+  END IF;
+
+  v_settings := COALESCE(v_raw->'settings', '{}'::jsonb) - 'supabaseKey' - 'supabaseUrl';
+
+  RETURN jsonb_build_object(
+    'clients', v_clients,
+    'expenses', '[]'::jsonb,
+    'settings', v_settings,
+    'lastModified', COALESCE(v_raw->'lastModified', '0'::jsonb),
+    'version', COALESCE(v_raw->'version', '1'::jsonb)
+  );
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.get_viewer_clientledger_data() FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.get_viewer_clientledger_data() FROM anon;
+GRANT EXECUTE ON FUNCTION public.get_viewer_clientledger_data() TO authenticated;
+
+-- Note: GSTR tables grant FULL ACCESS (FOR ALL) to admin, gstr, and viewer above.
+DROP POLICY IF EXISTS "Viewer select assigned gst_monthly_clients" ON public.gst_monthly_clients;
+DROP POLICY IF EXISTS "Viewer select assigned gst_monthly_filings" ON public.gst_monthly_filings;
+DROP POLICY IF EXISTS "Viewer select assigned gst_qrmp_clients" ON public.gst_qrmp_clients;
+DROP POLICY IF EXISTS "Viewer select assigned gst_qrmp_filings" ON public.gst_qrmp_filings;
+DROP POLICY IF EXISTS "Viewer select assigned gst_composition_clients" ON public.gst_composition_clients;
+DROP POLICY IF EXISTS "Viewer select assigned gst_composition_filings" ON public.gst_composition_filings;
+DROP POLICY IF EXISTS "Viewer select gst_period_config" ON public.gst_period_config;
+DROP POLICY IF EXISTS "Viewer select gst_months" ON public.gst_months;
+DROP POLICY IF EXISTS "Viewer select gst_qrmp_quarters" ON public.gst_qrmp_quarters;
+DROP POLICY IF EXISTS "Viewer select gst_composition_quarters" ON public.gst_composition_quarters;

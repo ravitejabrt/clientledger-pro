@@ -25,7 +25,7 @@
   // State Management
   const state = {
     isAuthenticated: false,
-    userRole: null, // 'admin' | 'gstr'
+    userRole: null, // 'admin' | 'gstr' | 'viewer'
     currentUser: null,
     clients: [],
     expenses: [],
@@ -989,7 +989,7 @@ WHERE id = 'main_store';`;
   let realtimeChannel = null;
 
   function subscribeToRealtime(sb) {
-    if (isGstrOnlyUser()) return;
+    if (isGstrOnlyUser() || isViewerUser()) return;
     if (!sb || typeof sb.channel !== 'function') return;
     if (realtimeChannel) return; // Already subscribed
 
@@ -1057,6 +1057,40 @@ WHERE id = 'main_store';`;
     }
 
     updateSupabaseConnectBanner(false);
+
+    // VIEWER MODE: Fetch ONLY assigned clients via SECURITY DEFINER RPC (never read clientledger_data directly)
+    if (isViewerUser()) {
+      try {
+        const { data: rpcData, error: rpcErr } = await sb.rpc('get_viewer_clientledger_data');
+        if (rpcErr) {
+          console.warn('Viewer RPC load error:', rpcErr);
+          if (!silent) {
+            showToast('⚠️ Could not load assigned clients. Ask Admin to run viewer_access_migration.sql.', true);
+          }
+          return;
+        }
+        cloudSyncAvailable = true;
+        const viewerPayload = rpcData && typeof rpcData === 'object' ? rpcData : { clients: [], expenses: [], settings: {} };
+        viewerPayload.expenses = [];
+        applyCloudData(viewerPayload, 'Viewer RPC');
+        hasCompletedInitialSync = true;
+        const countEl = document.getElementById('viewer-banner-count');
+        if (countEl) {
+          const n = (state.clients || []).length;
+          countEl.textContent = `${n} assigned client${n === 1 ? '' : 's'}`;
+        }
+        if (!silent) {
+          showToast(`👁 Loaded ${(state.clients || []).length} assigned client(s) (Read-Only)`);
+        }
+        const timeStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+        updateSyncIndicator(true, `Read-Only (${timeStr})`);
+        updateLoginDbStatus();
+      } catch (err) {
+        console.warn('Viewer sync exception:', err);
+      }
+      return;
+    }
+
     subscribeToRealtime(sb);
 
     try {
@@ -1160,11 +1194,16 @@ WHERE id = 'main_store';`;
       if (!state.settings.supabaseKey && localSupKey) state.settings.supabaseKey = localSupKey;
     }
 
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state.clients));
-      localStorage.setItem(EXPENSES_STORAGE_KEY, JSON.stringify(state.expenses));
-      localStorage.setItem(SETTINGS_KEY, JSON.stringify(state.settings));
-    } catch (err) {}
+    // Never persist viewer-filtered data into localStorage (prevents cross-session leakage on shared browsers)
+    if (!isViewerUser()) {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(state.clients));
+        localStorage.setItem(EXPENSES_STORAGE_KEY, JSON.stringify(state.expenses));
+        localStorage.setItem(SETTINGS_KEY, JSON.stringify(state.settings));
+      } catch (err) {}
+    } else {
+      state.expenses = [];
+    }
 
     updateCurrencySymbols();
     updateBusinessProfileBanner();
@@ -1239,7 +1278,7 @@ WHERE id = 'main_store';`;
   }
 
   async function syncToCloud(options = {}) {
-    if (isGstrOnlyUser()) {
+    if (isGstrOnlyUser() || isViewerUser()) {
       return { success: false, provider: 'restricted', skipped: true };
     }
     const sb = getSupabaseClient();
@@ -1403,9 +1442,9 @@ WHERE id = 'main_store';`;
       } catch (_) {}
     }
 
-    // Skip loading billing/clients/expenses when only settings are requested or user is GSTR-only
-    if (options.settingsOnly || isGstrOnlyUser()) {
-      if (isGstrOnlyUser()) {
+    // Skip loading billing/clients/expenses when only settings are requested or user is GSTR-only / viewer
+    if (options.settingsOnly || isGstrOnlyUser() || isViewerUser()) {
+      if (isGstrOnlyUser() || isViewerUser()) {
         clearLocalBillingState();
       }
       updateLoginDbStatus();
@@ -1460,6 +1499,10 @@ WHERE id = 'main_store';`;
   let syncDebounceTimer = null;
 
   async function saveData(immediate = true, options = {}) {
+    if (isViewerUser()) {
+      showToast('Read-only access: changes cannot be saved.', true);
+      return { success: false, provider: 'viewer-readonly', skipped: true };
+    }
     try {
       state.settings.lastModified = Date.now();
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state.clients));
@@ -1526,6 +1569,9 @@ WHERE id = 'main_store';`;
 
     if (isGstrOnlyUser() && viewName !== 'gstr' && viewName !== 'master') {
       viewName = 'gstr';
+    }
+    if (isViewerUser() && viewName === 'payments') {
+      viewName = 'dashboard';
     }
 
     if (viewName === 'master') {
@@ -2739,6 +2785,7 @@ WHERE id = 'main_store';`;
   // Add Client
   function handleAddClient(e) {
     e.preventDefault();
+    if (guardViewerWrite()) return;
     const name = document.getElementById('add-client-name').value.trim();
     const businessName = document.getElementById('add-client-business-name')?.value.trim() || '';
     const hasGst = !!(document.getElementById('add-client-has-gst') && document.getElementById('add-client-has-gst').checked);
@@ -2825,6 +2872,7 @@ WHERE id = 'main_store';`;
 
   // Edit Client
   function openEditClientModal() {
+    if (guardViewerWrite()) return;
     const client = state.clients.find(c => c.id === state.activeClientId);
     if (!client) return;
 
@@ -2921,6 +2969,7 @@ WHERE id = 'main_store';`;
 
   function handleSaveEditClient(e) {
     e.preventDefault();
+    if (guardViewerWrite()) return;
     const clientId = document.getElementById('edit-client-id').value;
     const client = state.clients.find(c => c.id === clientId);
     if (!client) return;
@@ -2997,6 +3046,7 @@ WHERE id = 'main_store';`;
   }
 
   function handleDeleteClient() {
+    if (guardViewerWrite()) return;
     const client = state.clients.find(c => c.id === state.activeClientId);
     if (!client) return;
 
@@ -3011,6 +3061,7 @@ WHERE id = 'main_store';`;
 
   // ==================== HOLD CLIENT / PAUSE BILLING ====================
   function openHoldClientModal(clientId = null, defaultMode = null) {
+    if (guardViewerWrite()) return;
     const cId = clientId || state.activeClientId;
     const client = state.clients.find(c => String(c.id) === String(cId));
     if (!client) {
@@ -3168,6 +3219,7 @@ WHERE id = 'main_store';`;
 
   function handleSaveHoldClient(e) {
     if (e && e.preventDefault) e.preventDefault();
+    if (guardViewerWrite()) return;
     const client = state.clients.find(c => String(c.id) === String(state.activeClientId));
     if (!client) return;
 
@@ -3400,6 +3452,7 @@ WHERE id = 'main_store';`;
 
   // Override / Change Fee for a Particular Month or Year (Single Month vs From This Month Onwards)
   function openOverrideMonthModal(clientId, specificPeriod = null) {
+    if (guardViewerWrite()) return;
     const client = state.clients.find(c => c.id === clientId);
     if (!client) return;
 
@@ -3509,6 +3562,7 @@ WHERE id = 'main_store';`;
 
   function handleSaveMonthOverride(e) {
     if (e && e.preventDefault) e.preventDefault();
+    if (guardViewerWrite()) return;
     const clientId = document.getElementById('override-client-id').value;
     const client = state.clients.find(c => c.id === clientId);
     if (!client) return;
@@ -3629,6 +3683,7 @@ WHERE id = 'main_store';`;
 
   // Record Payment Modal (Subtracts from total amount)
   function openRecordPaymentModal(preselectedClientId = null) {
+    if (guardViewerWrite()) return;
     const clientSelect = document.getElementById('payment-client-id');
     if (!clientSelect) return;
 
@@ -3838,6 +3893,7 @@ WHERE id = 'main_store';`;
 
   function handleRecordPayment(e) {
     e.preventDefault();
+    if (guardViewerWrite()) return;
     const clientId = document.getElementById('payment-client-id').value;
     const client = state.clients.find(c => c.id === clientId);
     if (!client) return;
@@ -3898,6 +3954,7 @@ WHERE id = 'main_store';`;
 
   // Edit Payment Transaction
   function openEditPaymentModal(clientId, paymentId) {
+    if (guardViewerWrite()) return;
     const cId = clientId || state.activeClientId;
     const client = state.clients.find(c => String(c.id) === String(cId));
     if (!client || !client.payments) return;
@@ -3973,6 +4030,7 @@ WHERE id = 'main_store';`;
 
   function handleSaveEditPayment(e) {
     e.preventDefault();
+    if (guardViewerWrite()) return;
     const clientId = document.getElementById('edit-payment-client-id').value;
     const paymentId = document.getElementById('edit-payment-id').value;
 
@@ -4021,6 +4079,7 @@ WHERE id = 'main_store';`;
   }
 
   function handleDeletePayment(clientId, paymentId) {
+    if (guardViewerWrite()) return;
     const cId = clientId || state.activeClientId;
     const client = state.clients.find(c => String(c.id) === String(cId));
     if (!client || !client.payments) return;
@@ -4964,6 +5023,7 @@ WHERE id = 'main_store';`;
   }
 
   function updateClientPhoneInline(clientId) {
+    if (guardViewerWrite()) return;
     const input = document.getElementById(`inline-phone-${clientId}`);
     if (!input) return;
     const val = input.value.trim();
@@ -5668,6 +5728,7 @@ WHERE id = 'main_store';`;
   }
 
   function openRecordExpenseModal(expenseId = null) {
+    if (guardViewerWrite()) return;
     const editIdInput = document.getElementById('expense-edit-id');
     const titleEl = document.getElementById('expense-modal-title');
     const submitBtn = document.getElementById('expense-submit-btn');
@@ -5800,6 +5861,7 @@ WHERE id = 'main_store';`;
 
   async function handleSaveExpense(event) {
     if (event) event.preventDefault();
+    if (guardViewerWrite()) return;
 
     const editId = (document.getElementById('expense-edit-id')?.value || '').trim();
     const catRadio = document.querySelector('input[name="expense-main-category"]:checked');
@@ -5908,6 +5970,7 @@ WHERE id = 'main_store';`;
   }
 
   async function deleteExpense(expenseId) {
+    if (guardViewerWrite()) return;
     const exp = (state.expenses || []).find(e => e.id === expenseId);
     if (!exp) return;
     const desc = exp.title || exp.payee || 'this payment';
@@ -6131,15 +6194,34 @@ WHERE id = 'main_store';`;
       (user && user.app_metadata && user.app_metadata.role) ||
       (user && user.user_metadata && user.user_metadata.role) ||
       'admin';
-    return String(rawRole).trim().toLowerCase() === 'gstr' ? 'gstr' : 'admin';
+    const normalized = String(rawRole).trim().toLowerCase();
+    if (normalized === 'gstr') return 'gstr';
+    if (normalized === 'viewer') return 'viewer';
+    return 'admin';
   }
 
   function isGstrOnlyUser() {
     return state.userRole === 'gstr';
   }
 
+  function isViewerUser() {
+    return state.userRole === 'viewer';
+  }
+
+  function guardViewerWrite() {
+    if (isViewerUser()) {
+      showToast('👁 Read-only access: editing is disabled for your account.', true);
+      return true;
+    }
+    return false;
+  }
+
   function applyRoleUI() {
     const gstrOnly = isGstrOnlyUser();
+    const viewerOnly = isViewerUser();
+    const isAdmin = !gstrOnly && !viewerOnly;
+
+    document.body.classList.toggle('viewer-mode', viewerOnly);
 
     const gstrHiddenIds = [
       'nav-dashboard',
@@ -6152,6 +6234,7 @@ WHERE id = 'main_store';`;
       'menu-section-business',
       'menu-edit-business-btn',
       'menu-cloud-db-btn',
+      'menu-assign-clients-btn',
       'menu-divider-data',
       'menu-section-data',
       'menu-export-json-btn',
@@ -6167,6 +6250,38 @@ WHERE id = 'main_store';`;
       if (el) el.classList.toggle('hidden', gstrOnly);
     });
 
+    // For viewers: keep Dashboard, Clients, Matrix, GSTR visible; hide Admin & Expenses controls
+    if (viewerOnly) {
+      const viewerHiddenIds = [
+        'nav-payments',
+        'btn-add-client',
+        'currency-selector-wrap',
+        'cloud-sync-status',
+        'menu-section-business',
+        'menu-edit-business-btn',
+        'menu-cloud-db-btn',
+        'menu-assign-clients-btn',
+        'menu-divider-data',
+        'menu-section-data',
+        'menu-export-json-btn',
+        'menu-import-json-label',
+        'menu-export-csv-btn',
+        'menu-divider-danger',
+        'menu-clear-data-btn',
+        'menu-divider-logout',
+      ];
+      viewerHiddenIds.forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.classList.add('hidden');
+      });
+    } else if (isAdmin) {
+      const assignBtn = document.getElementById('menu-assign-clients-btn');
+      if (assignBtn) assignBtn.classList.remove('hidden');
+    }
+
+    const viewerBanner = document.getElementById('viewer-readonly-banner');
+    if (viewerBanner) viewerBanner.classList.toggle('hidden', !viewerOnly);
+
     const user = state.currentUser;
     const email = (user && user.email) || '';
     const displayName =
@@ -6181,9 +6296,13 @@ WHERE id = 'main_store';`;
     if (avatarEl) avatarEl.textContent = (displayName.charAt(0) || 'U').toUpperCase();
     if (nameEl) nameEl.textContent = displayName;
     if (roleEl) {
-      roleEl.innerHTML = gstrOnly
-        ? '<span class="w-1.5 h-1.5 rounded-full bg-indigo-500"></span> GSTR Only'
-        : '<span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> Online';
+      if (gstrOnly) {
+        roleEl.innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-indigo-500"></span> GSTR Only';
+      } else if (viewerOnly) {
+        roleEl.innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-violet-500"></span> Read-Only';
+      } else {
+        roleEl.innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> Online';
+      }
     }
     if (logoutLabelEl) logoutLabelEl.textContent = `Logout (${displayName})`;
   }
@@ -6295,6 +6414,12 @@ WHERE id = 'main_store';`;
         clearLocalBillingState();
         showView('gstr');
         showToast('Signed in with GSTR access');
+      } else if (isViewerUser()) {
+        clearLocalBillingState();
+        updateCurrencySymbols();
+        showView('dashboard');
+        showToast('Signed in: Assigned ClientLedger (Read-Only) + Full GSTR Access');
+        checkCloudSync(false, { forcePull: true });
       } else {
         loadData();
         updateCurrencySymbols();
@@ -6337,6 +6462,7 @@ WHERE id = 'main_store';`;
       state.isAuthenticated = false;
       state.userRole = null;
       state.currentUser = null;
+      document.body.classList.remove('viewer-mode');
       const gstrFrame = document.getElementById('gstr-frame');
       if (gstrFrame) gstrFrame.src = 'about:blank';
       showLoginScreen();
@@ -7834,6 +7960,326 @@ WHERE id = 'main_store';`;
     }
   }
 
+  // ==================== ADMIN: ASSIGN CLIENTS TO VIEWER LOGIN ====================
+  const assignState = {
+    email: '',
+    activeScope: 'clientledger',
+    catalog: {
+      clientledger: [],
+      gst_monthly: [],
+      gst_qrmp: [],
+      gst_composition: [],
+    },
+    selected: {
+      clientledger: new Set(),
+      gst_monthly: new Set(),
+      gst_qrmp: new Set(),
+      gst_composition: new Set(),
+    },
+    existingViewers: [],
+  };
+
+  function setAssignStatus(msg, type = 'info') {
+    const el = document.getElementById('assign-status-msg');
+    if (!el) return;
+    if (!msg) {
+      el.classList.add('hidden');
+      el.textContent = '';
+      return;
+    }
+    el.classList.remove('hidden', 'bg-blue-50', 'border-blue-200', 'text-blue-800', 'bg-emerald-50', 'border-emerald-200', 'text-emerald-800', 'bg-red-50', 'border-red-200', 'text-red-800', 'bg-amber-50', 'border-amber-200', 'text-amber-800');
+    if (type === 'success') el.classList.add('bg-emerald-50', 'border-emerald-200', 'text-emerald-800');
+    else if (type === 'error') el.classList.add('bg-red-50', 'border-red-200', 'text-red-800');
+    else if (type === 'warn') el.classList.add('bg-amber-50', 'border-amber-200', 'text-amber-800');
+    else el.classList.add('bg-blue-50', 'border-blue-200', 'text-blue-800');
+    el.textContent = msg;
+  }
+
+  function updateAssignScopeBadges() {
+    const badge = document.getElementById('assign-count-clientledger');
+    const total = (assignState.catalog.clientledger || []).length;
+    const selCount = assignState.selected.clientledger ? assignState.selected.clientledger.size : 0;
+    if (badge) badge.textContent = `${selCount}/${total}`;
+  }
+
+  async function loadAssignCatalogFromSupabase() {
+    assignState.catalog.clientledger = (state.clients || []).map(c => ({
+      id: String(c.id),
+      name: c.businessName ? `${c.businessName} (${c.name})` : (c.name || 'Unnamed'),
+      sub: [c.gstNumber || '', c.phone || '', c.billingCycle || ''].filter(Boolean).join(' • '),
+    })).sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  function renderExistingViewerChips() {
+    const chipsEl = document.getElementById('assign-existing-viewers');
+    const dlEl = document.getElementById('assign-viewer-email-list');
+    if (dlEl) {
+      dlEl.innerHTML = assignState.existingViewers
+        .map(em => `<option value="${escapeHtml(em)}">`)
+        .join('');
+    }
+    if (chipsEl) {
+      if (assignState.existingViewers.length === 0) {
+        chipsEl.innerHTML = '';
+        return;
+      }
+      chipsEl.innerHTML = `<span class="text-slate-500 font-medium">Saved viewers:</span>` +
+        assignState.existingViewers.map(em => {
+          const active = em === assignState.email;
+          return `<button type="button" onclick="document.getElementById('assign-viewer-email').value='${escapeHtml(em)}'; app.loadViewerAssignments();" class="px-2 py-0.5 rounded-full border ${active ? 'bg-violet-600 text-white border-violet-600' : 'bg-white text-slate-700 border-slate-300 hover:bg-violet-50'} transition">${escapeHtml(em)}</button>`;
+        }).join('');
+    }
+  }
+
+  async function openAssignClientsModal() {
+    if (state.userRole !== 'admin') {
+      showToast('Admin access required to assign clients.', true);
+      return;
+    }
+    const sb = getSupabaseClient();
+    if (!sb) {
+      showToast('Please connect Supabase first in Settings.', true);
+      return;
+    }
+
+    openModal('assignClientsModal');
+    setAssignStatus('Loading clients from Supabase...', 'info');
+    assignState.activeScope = 'clientledger';
+    assignState.selected = {
+      clientledger: new Set(),
+      gst_monthly: new Set(),
+      gst_qrmp: new Set(),
+      gst_composition: new Set(),
+    };
+
+    try {
+      await loadAssignCatalogFromSupabase(sb);
+
+      // Load list of distinct viewer emails already in client_assignments
+      const { data: rows, error } = await sb
+        .from('client_assignments')
+        .select('viewer_email');
+      if (error) {
+        setAssignStatus(`Database table missing or blocked (${error.message}). Please run viewer_access_migration.sql in Supabase SQL Editor first.`, 'error');
+        assignState.existingViewers = [];
+      } else {
+        const uniq = Array.from(new Set((rows || []).map(r => String(r.viewer_email || '').trim().toLowerCase()).filter(Boolean))).sort();
+        assignState.existingViewers = uniq;
+        setAssignStatus('');
+      }
+
+      renderExistingViewerChips();
+      updateAssignScopeBadges();
+      renderAssignClientsList();
+
+      const emailInput = document.getElementById('assign-viewer-email');
+      if (emailInput && !emailInput.value && assignState.existingViewers.length > 0) {
+        emailInput.value = assignState.existingViewers[0];
+        await loadViewerAssignments();
+      }
+    } catch (err) {
+      setAssignStatus('Error loading client catalog: ' + (err.message || err), 'error');
+    }
+  }
+
+  async function loadViewerAssignments() {
+    if (state.userRole !== 'admin') return;
+    const sb = getSupabaseClient();
+    if (!sb) return;
+    const emailInput = document.getElementById('assign-viewer-email');
+    const email = (emailInput?.value || '').trim().toLowerCase();
+    if (!email || !email.includes('@')) {
+      setAssignStatus('Please enter a valid viewer login email address.', 'warn');
+      return;
+    }
+
+    assignState.email = email;
+    setAssignStatus(`Loading assignments for ${email}...`, 'info');
+    try {
+      const { data, error } = await sb
+        .from('client_assignments')
+        .select('scope, client_id')
+        .eq('viewer_email', email);
+      if (error) {
+        setAssignStatus('Could not load assignments: ' + error.message, 'error');
+        return;
+      }
+
+      assignState.selected = {
+        clientledger: new Set(),
+        gst_monthly: new Set(),
+        gst_qrmp: new Set(),
+        gst_composition: new Set(),
+      };
+      (data || []).forEach(row => {
+        if (assignState.selected[row.scope]) {
+          assignState.selected[row.scope].add(String(row.client_id));
+        }
+      });
+
+      setAssignStatus(`Loaded ${assignState.selected.clientledger.size} assigned ClientLedger client(s) for ${email}. Tick or untick clients, then click Save Assignments.`, 'success');
+      renderExistingViewerChips();
+      updateAssignScopeBadges();
+      renderAssignClientsList();
+    } catch (err) {
+      setAssignStatus('Error loading assignments: ' + (err.message || err), 'error');
+    }
+  }
+
+  function switchAssignScope(scope) {
+    assignState.activeScope = scope;
+    updateAssignScopeBadges();
+    renderAssignClientsList();
+  }
+
+  function getFilteredAssignItems() {
+    const list = assignState.catalog[assignState.activeScope] || [];
+    const q = (document.getElementById('assign-search-input')?.value || '').trim().toLowerCase();
+    if (!q) return list;
+    return list.filter(item =>
+      item.name.toLowerCase().includes(q) ||
+      (item.sub && item.sub.toLowerCase().includes(q)) ||
+      item.id.toLowerCase().includes(q)
+    );
+  }
+
+  function renderAssignClientsList() {
+    const container = document.getElementById('assign-clients-list');
+    if (!container) return;
+    const items = getFilteredAssignItems();
+    const selSet = assignState.selected[assignState.activeScope] || new Set();
+
+    if (items.length === 0) {
+      container.innerHTML = `<div class="p-6 text-center text-xs text-slate-400">No clients found in this category.</div>`;
+      return;
+    }
+
+    container.innerHTML = items.map(item => {
+      const checked = selSet.has(item.id) ? 'checked' : '';
+      const safeId = escapeHtml(item.id);
+      return `
+        <label class="flex items-center gap-3 px-4 py-2.5 hover:bg-violet-50/60 cursor-pointer text-xs">
+          <input type="checkbox" ${checked} onchange="app.toggleAssignClient('${safeId}', this.checked)" class="w-4 h-4 text-violet-600 rounded border-slate-300 focus:ring-violet-500">
+          <div class="min-w-0 flex-1">
+            <div class="font-semibold text-slate-800 truncate">${escapeHtml(item.name)}</div>
+            ${item.sub ? `<div class="text-[11px] text-slate-500 truncate">${escapeHtml(item.sub)}</div>` : ''}
+          </div>
+          ${checked ? '<span class="px-1.5 py-0.5 rounded bg-violet-100 text-violet-700 text-[10px] font-semibold">Assigned</span>' : ''}
+        </label>
+      `;
+    }).join('');
+  }
+
+  function toggleAssignClient(clientId, isChecked) {
+    const set = assignState.selected[assignState.activeScope];
+    if (!set) return;
+    if (isChecked) set.add(String(clientId));
+    else set.delete(String(clientId));
+    updateAssignScopeBadges();
+  }
+
+  function toggleAllAssignScope(selectAll) {
+    const set = assignState.selected[assignState.activeScope];
+    if (!set) return;
+    const items = getFilteredAssignItems();
+    items.forEach(item => {
+      if (selectAll) set.add(item.id);
+      else set.delete(item.id);
+    });
+    updateAssignScopeBadges();
+    renderAssignClientsList();
+  }
+
+  async function saveViewerAssignments() {
+    if (state.userRole !== 'admin') return;
+    const sb = getSupabaseClient();
+    if (!sb) return;
+    const email = (document.getElementById('assign-viewer-email')?.value || '').trim().toLowerCase();
+    if (!email || !email.includes('@')) {
+      setAssignStatus('Please enter a valid viewer login email address first.', 'warn');
+      return;
+    }
+    assignState.email = email;
+
+    const btn = document.getElementById('btn-save-assignments');
+    const prevText = btn ? btn.textContent : 'Save Assignments';
+    if (btn) { btn.disabled = true; btn.textContent = 'Saving...'; }
+
+    try {
+      const payload = [];
+      assignState.selected.clientledger.forEach(cid => {
+        payload.push({
+          id: `${email}:clientledger:${cid}`,
+          viewer_email: email,
+          scope: 'clientledger',
+          client_id: String(cid),
+        });
+      });
+
+      const { error: delErr } = await sb
+        .from('client_assignments')
+        .delete()
+        .eq('viewer_email', email);
+      if (delErr) throw delErr;
+
+      if (payload.length > 0) {
+        const chunkSize = 200;
+        for (let i = 0; i < payload.length; i += chunkSize) {
+          const chunk = payload.slice(i, i + chunkSize);
+          const { error: insErr } = await sb.from('client_assignments').upsert(chunk, { onConflict: 'id' });
+          if (insErr) throw insErr;
+        }
+      }
+
+      if (!assignState.existingViewers.includes(email) && payload.length > 0) {
+        assignState.existingViewers.push(email);
+        assignState.existingViewers.sort();
+      } else if (payload.length === 0) {
+        assignState.existingViewers = assignState.existingViewers.filter(e => e !== email);
+      }
+
+      renderExistingViewerChips();
+      setAssignStatus(`✅ Saved ${payload.length} client assignment(s) for ${email}.`, 'success');
+      showToast(`✅ Saved ${payload.length} assignment(s) for ${email}`);
+    } catch (err) {
+      setAssignStatus('Failed to save assignments: ' + (err.message || err), 'error');
+      showToast('Failed to save assignments: ' + (err.message || err), true);
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = prevText; }
+    }
+  }
+
+  async function clearAllViewerAssignments() {
+    if (state.userRole !== 'admin') return;
+    const sb = getSupabaseClient();
+    if (!sb) return;
+    const email = (document.getElementById('assign-viewer-email')?.value || '').trim().toLowerCase();
+    if (!email || !email.includes('@')) {
+      setAssignStatus('Enter a viewer email first.', 'warn');
+      return;
+    }
+    if (!confirm(`Remove ALL assigned clients for "${email}"?\n\nThey will no longer see any client data until reassigned.`)) return;
+
+    try {
+      const { error } = await sb.from('client_assignments').delete().eq('viewer_email', email);
+      if (error) throw error;
+      assignState.selected = {
+        clientledger: new Set(),
+        gst_monthly: new Set(),
+        gst_qrmp: new Set(),
+        gst_composition: new Set(),
+      };
+      assignState.existingViewers = assignState.existingViewers.filter(e => e !== email);
+      renderExistingViewerChips();
+      updateAssignScopeBadges();
+      renderAssignClientsList();
+      setAssignStatus(`Removed all client assignments for ${email}.`, 'success');
+      showToast(`Removed all assignments for ${email}`);
+    } catch (err) {
+      setAssignStatus('Failed to remove assignments: ' + (err.message || err), 'error');
+    }
+  }
+
   // ==================== APP INITIALIZATION ====================
   async function init() {
     loadData({ settingsOnly: true });
@@ -7848,6 +8294,14 @@ WHERE id = 'main_store';`;
       if (isGstrOnlyUser()) {
         clearLocalBillingState();
         showView('gstr');
+      } else if (isViewerUser()) {
+        clearLocalBillingState();
+        updateCurrencySymbols();
+        const hash = (window.location.hash || '').replace('#', '').trim().toLowerCase();
+        if (hash === 'master') showView('master');
+        else if (hash === 'gstr') showView('gstr');
+        else showView('dashboard');
+        checkCloudSync(false, { forcePull: true });
       } else {
         loadData();
         updateCurrencySymbols();
@@ -7886,6 +8340,7 @@ WHERE id = 'main_store';`;
       'pendingInvoiceModal',
       'editBusinessProfileModal',
       'cloudDatabaseModal',
+      'assignClientsModal',
       'masterCompanyDetailModal',
       'masterEditFilingModal',
     ];
@@ -7929,6 +8384,16 @@ WHERE id = 'main_store';`;
       return { url, key, isConfigured: Boolean(url && key) };
     },
     getSupabaseClient,
+    getUserRole: () => state.userRole,
+    isViewerUser,
+    openAssignClientsModal,
+    loadViewerAssignments,
+    switchAssignScope,
+    renderAssignClientsList,
+    toggleAssignClient,
+    toggleAllAssignScope,
+    saveViewerAssignments,
+    clearAllViewerAssignments,
     handleLogin,
     handleLogout,
     toggleLoginPasswordVisibility,

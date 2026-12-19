@@ -98,6 +98,7 @@
   #batchPendingWhatsAppModal,
   #editBusinessProfileModal,
   #cloudDatabaseModal,
+  #assignClientsModal,
   .modal-backdrop,
   #toast {
     display: none !important;
@@ -189,4 +190,39 @@
     height: calc(100dvh - 60px) !important;
     min-height: 500px;
   }
+}
+
+/* ========================================================
+   READ-ONLY VIEWER MODE (Assigned Clients Only)
+   ======================================================== */
+body.viewer-mode #btn-add-client,
+body.viewer-mode #nav-payments,
+body.viewer-mode #view-payments,
+body.viewer-mode #currency-selector-wrap,
+body.viewer-mode #cloud-sync-status,
+body.viewer-mode #detail-hold-btn,
+body.viewer-mode [onclick*="openRecordPaymentModal"],
+body.viewer-mode [onclick*="openRecordPaymentForMonth"],
+body.viewer-mode [onclick*="openEditPaymentModal"],
+body.viewer-mode [onclick*="handleDeletePayment"],
+body.viewer-mode [onclick*="openOverrideMonthModal"],
+body.viewer-mode [onclick*="openEditClientModal"],
+body.viewer-mode [onclick*="handleDeleteClient"],
+body.viewer-mode [onclick*="openHoldClientModal"],
+body.viewer-mode [onclick*="resumeClientQuick"],
+body.viewer-mode [onclick*="openBatchPendingWhatsAppModal"],
+body.viewer-mode [onclick*="openRecordExpenseModal"],
+body.viewer-mode [onclick*="deleteExpense"],
+body.viewer-mode .viewer-hide {
+  display: none !important;
+}
+
+body.viewer-mode .badge-override {
+  cursor: default !important;
+  pointer-events: none;
+}
+
+body.viewer-mode input.inline-phone-input {
+  pointer-events: none;
+  background-color: #f8fafc;
 }

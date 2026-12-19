@@ -297,6 +297,10 @@
       res = await fetch(endpoint, options);
     } catch (networkErr) {
       if (window.location.hostname.includes('github.io') || window.location.protocol === 'file:') {
+        if (isViewerMode()) {
+          showToast('Read-only access: database settings are disabled.');
+          return;
+        }
         if (window.BRT_SUPABASE) window.BRT_SUPABASE.openSettingsModal();
         throw new Error('Please connect your Supabase database in the settings modal to enable live cloud features on GitHub Pages.');
       }
@@ -331,8 +335,26 @@
     return await res.json();
   }
 
+  // GSTR has FULL ACCESS for all authenticated users (admin, gstr, viewer)
+  function isViewerMode() {
+    return false;
+  }
+
+  function guardViewerMode() {
+    if (isViewerMode()) {
+      showToast('👁 Read-only access: editing is disabled for your account.');
+      return true;
+    }
+    return false;
+  }
+
+  function applyViewerModeUI() {
+    document.body.classList.toggle('gstr-viewer-mode', isViewerMode());
+  }
+
   // --- INITIALIZATION ---
   async function init() {
+    applyViewerModeUI();
     setupEventListeners();
 
     // Listen for data update messages from parent dashboard
@@ -897,6 +919,7 @@
   }
 
   async function updateFiling(clientId, updates) {
+    if (guardViewerMode()) return false;
     try {
       const data = await apiFetch(`/api/filings/${encodeURIComponent(currentMonth)}/${encodeURIComponent(clientId)}`, {
         method: 'PUT',
@@ -1277,6 +1300,7 @@
   }
 
   async function updateQrmpFiling(clientId, updates) {
+    if (guardViewerMode()) return false;
     try {
       const data = await apiFetch(`/api/qrmp/filings/${encodeURIComponent(currentQrmpQuarter)}/${encodeURIComponent(clientId)}`, {
         method: 'PUT',
@@ -1652,6 +1676,7 @@
   }
 
   async function deleteQrmpShop(clientId, shopName) {
+    if (guardViewerMode()) return;
     try {
       const data = await apiFetch(`/api/qrmp/clients/${encodeURIComponent(clientId)}`, { method: 'DELETE' });
       if (data && data.success) {
@@ -1694,6 +1719,7 @@
   }
 
   async function updateCompositionFiling(clientId, updates) {
+    if (guardViewerMode()) return false;
     try {
       const data = await apiFetch(`/api/composition/filings/${encodeURIComponent(currentCompositionQuarter)}/${encodeURIComponent(clientId)}`, {
         method: 'PUT',
@@ -1987,6 +2013,7 @@
   }
 
   async function deleteCompositionShop(clientId, shopName) {
+    if (guardViewerMode()) return;
     try {
       const data = await apiFetch(`/api/composition/clients/${encodeURIComponent(clientId)}`, { method: 'DELETE' });
       if (data && data.success) {
@@ -2006,6 +2033,7 @@
 
   // --- DELETE SHOP (Monthly) ---
   async function deleteShop(clientId, shopName) {
+    if (guardViewerMode()) return;
     try {
       const data = await apiFetch(`/api/clients/${encodeURIComponent(clientId)}`, {
         method: 'DELETE'
@@ -2028,6 +2056,7 @@
 
   // --- FILING DATE MODAL ---
   function openDateModal(clientId, returnType, scheme = 'monthly') {
+    if (guardViewerMode()) return;
     bulkFilingClientIds = null;
     bulkFilingSkippedCount = 0;
     const arnInput = document.getElementById('filingDateArnField');
@@ -2146,6 +2175,7 @@
 
   // --- EDIT SHOP MODAL ---
   function openEditShopNameModal(clientId, scheme = 'monthly') {
+    if (guardViewerMode()) return;
     let item = null;
     if (scheme === 'monthly') {
       item = allFilings.find(f => f.id === clientId);
@@ -4901,6 +4931,7 @@
   }
 
   function openMasterEditFiling(companyId, scheme, period) {
+    if (guardViewerMode()) return;
     const allCompanies = getUnifiedMasterCompanies();
     const comp = allCompanies.find(c => c.id === companyId && c.scheme === scheme);
     if (!comp) return;

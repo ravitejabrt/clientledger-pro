@@ -47,7 +47,7 @@
   <script src="gstr/initial-data.js"></script>
 
   <!-- Custom Styling & Print Rules -->
-  <link rel="stylesheet" href="styles.css?v=3.8">
+  <link rel="stylesheet" href="styles.css?v=3.9">
 </head>
 <body class="bg-slate-50 text-slate-900 antialiased min-h-screen flex flex-col font-sans">
 
@@ -230,6 +230,10 @@
                 <svg class="w-4 h-4 text-indigo-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>
                 <span>Cloud Database (Supabase)</span>
               </button>
+              <button id="menu-assign-clients-btn" onclick="app.openAssignClientsModal(); app.toggleSettingsDropdown();" class="w-full text-left px-3.5 py-2.5 text-slate-800 hover:bg-violet-50 hover:text-violet-700 flex items-center space-x-2.5 font-medium transition">
+                <svg class="w-4 h-4 text-violet-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
+                <span>Assign Clients (Viewer)</span>
+              </button>
               <div id="menu-divider-data" class="border-t border-slate-100 my-1"></div>
               <div id="menu-section-data" class="px-3.5 py-1 text-slate-400 font-semibold uppercase tracking-wider text-[10px]">Data Management</div>
               <button id="menu-export-json-btn" onclick="app.exportJSON(); app.toggleSettingsDropdown();" class="w-full text-left px-3.5 py-2 text-slate-700 hover:bg-slate-50 flex items-center space-x-2.5 transition">
@@ -282,6 +286,14 @@
 
   <!-- Main Content Container -->
   <main id="main-content-container" class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
+    <!-- Read-Only Viewer Mode Banner -->
+    <div id="viewer-readonly-banner" class="hidden mb-4 bg-violet-50 border border-violet-200 text-violet-900 rounded-xl px-4 py-2.5 flex items-center justify-between gap-3 text-xs no-print">
+      <div class="flex items-center gap-2 font-medium">
+        <span class="inline-flex items-center justify-center w-6 h-6 rounded-full bg-violet-100 text-violet-700 font-bold">👁</span>
+        <span><strong>Read-Only View:</strong> Showing only ClientLedger clients assigned to your login. You have full access in the <strong>GSTR</strong> tab.</span>
+      </div>
+      <span id="viewer-banner-count" class="px-2 py-0.5 rounded-full bg-white border border-violet-200 text-violet-700 font-semibold whitespace-nowrap">0 clients</span>
+    </div>
 
     <!-- VIEW 1: DASHBOARD -->
     <div id="view-dashboard" class="space-y-6">
@@ -2508,12 +2520,87 @@
     </div>
   </div>
 
+  <!-- MODAL 10: ADMIN - ASSIGN CLIENTS TO VIEWER LOGIN (READ-ONLY) -->
+  <div id="assignClientsModal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 hidden flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-2xl max-w-4xl w-full max-h-[92vh] flex flex-col overflow-hidden">
+      <!-- Header -->
+      <div class="bg-gradient-to-r from-violet-600 to-indigo-600 px-6 py-4 flex justify-between items-center text-white">
+        <div>
+          <h3 class="font-bold text-base flex items-center gap-2">
+            <span>👥</span> <span>Assign ClientLedger Clients (Read-Only)</span>
+          </h3>
+          <p class="text-xs text-violet-100 mt-0.5">Choose which ClientLedger clients a viewer (e.g. Ramu) can see read-only. Both Admin and Viewer have <strong>full access to GSTR</strong>.</p>
+        </div>
+        <button type="button" onclick="app.closeModal('assignClientsModal')" class="text-white/80 hover:text-white text-2xl leading-none px-1">&times;</button>
+      </div>
+
+      <!-- Body -->
+      <div class="p-5 overflow-y-auto flex-1 space-y-4">
+        <!-- Viewer Email Picker -->
+        <div class="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-2.5">
+          <div class="flex flex-col sm:flex-row sm:items-end gap-2.5">
+            <div class="flex-1">
+              <label for="assign-viewer-email" class="block text-xs font-bold text-slate-700 mb-1">Viewer Login Email (Supabase Auth User):</label>
+              <input type="email" id="assign-viewer-email" list="assign-viewer-email-list" placeholder="e.g. ramu@yourdomain.com" class="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-violet-500 focus:border-violet-500 bg-white">
+              <datalist id="assign-viewer-email-list"></datalist>
+            </div>
+            <button type="button" onclick="app.loadViewerAssignments()" class="px-4 py-2 bg-violet-600 hover:bg-violet-700 text-white text-xs font-semibold rounded-lg shadow-sm transition whitespace-nowrap">
+              Load Assignments
+            </button>
+          </div>
+          <div id="assign-existing-viewers" class="flex flex-wrap items-center gap-1.5 text-[11px]"></div>
+          <p class="text-[11px] text-slate-500">
+            Tip: Make sure the user exists in Supabase Auth with <code class="bg-white border border-slate-200 px-1 rounded">app_metadata.role = "viewer"</code>. See <code class="bg-white border border-slate-200 px-1 rounded">viewer_access_migration.sql</code> for the SQL setup.
+          </p>
+        </div>
+
+        <!-- Status Message -->
+        <div id="assign-status-msg" class="hidden text-xs px-3 py-2 rounded-lg border"></div>
+
+        <!-- Scope Header -->
+        <div class="flex items-center justify-between border-b border-slate-200 pb-2">
+          <div id="assign-tab-clientledger" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-violet-600 text-white">
+            ClientLedger Clients <span id="assign-count-clientledger" class="ml-1 px-1.5 py-0.5 rounded-full bg-white/20 text-[10px]">0/0</span>
+          </div>
+          <span class="text-[11px] text-emerald-700 font-medium bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-full">✓ GSTR: Full Access for Both Users</span>
+        </div>
+
+        <!-- Search & Bulk Actions -->
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <input type="text" id="assign-search-input" oninput="app.renderAssignClientsList()" placeholder="Search clients by name, business, or GSTIN..." class="flex-1 px-3 py-2 text-xs border border-slate-300 rounded-lg focus:ring-2 focus:ring-violet-500">
+          <div class="flex items-center gap-2">
+            <button type="button" onclick="app.toggleAllAssignScope(true)" class="px-3 py-1.5 text-xs font-medium bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg transition">Select Shown</button>
+            <button type="button" onclick="app.toggleAllAssignScope(false)" class="px-3 py-1.5 text-xs font-medium bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg transition">Clear Shown</button>
+          </div>
+        </div>
+
+        <!-- Checkboxes List -->
+        <div id="assign-clients-list" class="border border-slate-200 rounded-xl max-h-72 overflow-y-auto divide-y divide-slate-100 bg-white">
+          <div class="p-6 text-center text-xs text-slate-400">Enter a viewer email and click Load Assignments.</div>
+        </div>
+      </div>
+
+      <!-- Footer -->
+      <div class="bg-slate-50 px-6 py-3.5 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2">
+        <button type="button" onclick="app.clearAllViewerAssignments()" class="px-3 py-2 text-xs font-semibold text-red-600 hover:bg-red-50 border border-red-200 rounded-lg transition">
+          Remove All Assignments
+        </button>
+        <div class="flex items-center gap-2">
+          <button type="button" onclick="app.closeModal('assignClientsModal')" class="px-4 py-2 text-xs font-semibold text-slate-600 bg-white border border-slate-300 rounded-lg hover:bg-slate-100 transition">Cancel</button>
+          <button type="button" id="btn-save-assignments" onclick="app.saveViewerAssignments()" class="px-5 py-2 text-xs font-semibold text-white bg-violet-600 hover:bg-violet-700 rounded-lg shadow-sm transition">
+            Save Assignments
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- TOAST NOTIFICATION -->
   <div id="toast" class="fixed bottom-5 right-5 bg-slate-900 text-white text-sm px-4 py-3 rounded-xl shadow-xl transform transition-all duration-200 translate-y-24 opacity-0 z-50 flex items-center gap-2">
     <span id="toast-message">Action successful</span>
   </div>
 
   <!-- Application Logic Scripts -->
-  <script src="app.js?v=3.11"></script>
+  <script src="app.js?v=3.12"></script>
 </body>
 </html>
