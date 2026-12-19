@@ -2743,10 +2743,35 @@
     });
 
     // ==========================================
-    // EXPORT BUTTONS (Context-Aware)
+    // EXPORT BUTTONS (Context-Aware Live Data)
     // ==========================================
+    function toNumericAmount(val) {
+      if (val === null || val === undefined || val === '') return 0;
+      const num = parseFloat(String(val).replace(/[^0-9.\-]/g, ''));
+      return isNaN(num) ? 0 : Math.round(num * 100) / 100;
+    }
+
+    function sanitizeSheetName(name) {
+      return String(name || 'Sheet1').replace(/[\\\/\?\*\[\]\:]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 31) || 'Sheet1';
+    }
+
+    function computeColWidths(aoa) {
+      const colCount = aoa.reduce((max, r) => Math.max(max, r.length), 0);
+      const widths = [];
+      for (let c = 0; c < colCount; c++) {
+        let maxLen = 10;
+        for (let r = 0; r < aoa.length; r++) {
+          const v = aoa[r][c];
+          const len = v === null || v === undefined ? 0 : String(v).length;
+          if (len > maxLen) maxLen = len;
+        }
+        widths.push({ wch: Math.min(Math.max(maxLen + 3, 12), 45) });
+      }
+      return widths;
+    }
+
     function exportClientSideCsv(filename, rows) {
-      const csvContent = rows.map(r => r.map(c => `"${String(c !== null && c !== undefined ? c : '').replace(/"/g, '""')}"`).join(',')).join('\n');
+      const csvContent = '\uFEFF' + rows.map(r => r.map(c => `"${String(c !== null && c !== undefined ? c : '').replace(/"/g, '""')}"`).join(',')).join('\n');
       const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
       const link = document.createElement('a');
       link.href = URL.createObjectURL(blob);
@@ -2757,46 +2782,312 @@
       document.body.removeChild(link);
     }
 
+    function buildLiveExportData(scheme) {
+      if (scheme === 'monthly') {
+        const headers = [
+          'S.NO',
+          'COMPANY / SHOP NAME',
+          'RENT OPTION',
+          'RENT AMOUNT (Rs)',
+          'USER NAME',
+          'GSTIN',
+          'GSTR-1 STATUS',
+          'GSTR-1 DATE',
+          'GSTR-1 ARN',
+          'GSTR-3B STATUS',
+          'GSTR-3B DATE',
+          'GSTR-3B ARN',
+          'TAXABLE AMOUNT (Rs)',
+          'TAX AMOUNT (Rs)',
+          'REMARKS'
+        ];
+        let totalRent = 0, totalTaxable = 0, totalTax = 0, g1Filed = 0, g3bFiled = 0;
+        const bodyRows = allFilings.map((f, idx) => {
+          const rentStatus = f.rent || 'Rent';
+          const rentNum = rentStatus === 'Rent' ? toNumericAmount(f.rentAmount || f.suggestedRentAmount) : 0;
+          const taxableNum = toNumericAmount(f.taxableAmount);
+          const taxNum = toNumericAmount(f.taxAmount);
+          totalRent += rentNum;
+          totalTaxable += taxableNum;
+          totalTax += taxNum;
+          if (f.gstr1 === 'Filed') g1Filed++;
+          if (f.gstr3b === 'Filed') g3bFiled++;
+          return [
+            f.sno != null ? f.sno : (idx + 1),
+            f.name || '',
+            rentStatus,
+            rentStatus === 'Rent' ? rentNum : '',
+            f.user || '',
+            f.gst || '',
+            f.gstr1 || 'Pending',
+            f.gstr1Date || '',
+            f.gstr1Arn || '',
+            f.gstr3b || 'Pending',
+            f.gstr3bDate || '',
+            f.gstr3bArn || '',
+            taxableNum,
+            taxNum,
+            f.remarks || ''
+          ];
+        });
+        const totalRow = [
+          '', `TOTAL (${allFilings.length} Shops)`, '', Math.round(totalRent * 100) / 100,
+          '', '', `${g1Filed} / ${allFilings.length} Filed`, '', '',
+          `${g3bFiled} / ${allFilings.length} Filed`, '', '',
+          Math.round(totalTaxable * 100) / 100,
+          Math.round(totalTax * 100) / 100,
+          ''
+        ];
+        return {
+          filenameBase: `${currentMonth.replace(/\s+/g, '_')}_GST_Monthly_Returns`,
+          sheetName: sanitizeSheetName(currentMonth),
+          rows: [headers, ...bodyRows, totalRow],
+          summaryRows: [
+            ['Metric', 'Value'],
+            ['Scheme', 'Monthly (Regular 3B)'],
+            ['Return Period', currentMonth],
+            ['Total Registered Shops', allFilings.length],
+            ['GSTR-1 Filed', `${g1Filed} / ${allFilings.length}`],
+            ['GSTR-3B Filed', `${g3bFiled} / ${allFilings.length}`],
+            ['Total Rent Amount (Rs)', Math.round(totalRent * 100) / 100],
+            ['Total Taxable Amount (Rs)', Math.round(totalTaxable * 100) / 100],
+            ['Total Tax Amount (Rs)', Math.round(totalTax * 100) / 100],
+            ['Exported On', new Date().toLocaleString()]
+          ],
+          toastLabel: `Monthly ${currentMonth} (${allFilings.length} shops)`
+        };
+      }
+
+      if (scheme === 'qrmp') {
+        const qInfo = currentQrmpQuarterInfo;
+        const m1H = qInfo ? qInfo.m1 : 'M1';
+        const m2H = qInfo ? qInfo.m2 : 'M2';
+        const m3H = qInfo ? `${qInfo.m3} (Compulsory)` : 'M3 (Compulsory)';
+        const headers = [
+          'S.NO',
+          'COMPANY / SHOP NAME',
+          'RENT OPTION',
+          'RENT AMOUNT (Rs)',
+          'USER NAME',
+          'GSTIN',
+          `${m1H} GSTR-1 STATUS`,
+          `${m1H} DATE`,
+          `${m1H} ARN`,
+          `${m2H} GSTR-1 STATUS`,
+          `${m2H} DATE`,
+          `${m2H} ARN`,
+          `${m3H} GSTR-1 STATUS`,
+          `${m3H} DATE`,
+          `${m3H} ARN`,
+          'GSTR-3B STATUS',
+          'GSTR-3B DATE',
+          'GSTR-3B ARN',
+          'TAXABLE AMOUNT (Rs)',
+          'TAX AMOUNT (Rs)',
+          'REMARKS'
+        ];
+        let totalRent = 0, totalTaxable = 0, totalTax = 0, m1F = 0, m2F = 0, m3F = 0, g3bF = 0;
+        const bodyRows = allQrmpFilings.map((f, idx) => {
+          const rentStatus = f.rent || 'Rent';
+          const rentNum = rentStatus === 'Rent' ? toNumericAmount(f.rentAmount) : 0;
+          const taxableNum = toNumericAmount(f.taxableAmount);
+          const taxNum = toNumericAmount(f.taxAmount);
+          totalRent += rentNum;
+          totalTaxable += taxableNum;
+          totalTax += taxNum;
+          if (f.m1Gstr1 === 'Filed') m1F++;
+          if (f.m2Gstr1 === 'Filed') m2F++;
+          if (f.m3Gstr1 === 'Filed') m3F++;
+          if (f.gstr3b === 'Filed') g3bF++;
+          return [
+            f.sno != null ? f.sno : (idx + 1),
+            f.name || '',
+            rentStatus,
+            rentStatus === 'Rent' ? rentNum : '',
+            f.user || '',
+            f.gst || '',
+            f.m1Gstr1 || 'Pending', f.m1Gstr1Date || '', f.m1Gstr1Arn || '',
+            f.m2Gstr1 || 'Pending', f.m2Gstr1Date || '', f.m2Gstr1Arn || '',
+            f.m3Gstr1 || 'Pending', f.m3Gstr1Date || '', f.m3Gstr1Arn || '',
+            f.gstr3b || 'Pending', f.gstr3bDate || '', f.gstr3bArn || '',
+            taxableNum,
+            taxNum,
+            f.remarks || ''
+          ];
+        });
+        const totalRow = [
+          '', `TOTAL (${allQrmpFilings.length} Companies)`, '', Math.round(totalRent * 100) / 100,
+          '', '',
+          `${m1F}/${allQrmpFilings.length}`, '', '',
+          `${m2F}/${allQrmpFilings.length}`, '', '',
+          `${m3F}/${allQrmpFilings.length}`, '', '',
+          `${g3bF}/${allQrmpFilings.length}`, '', '',
+          Math.round(totalTaxable * 100) / 100,
+          Math.round(totalTax * 100) / 100,
+          ''
+        ];
+        return {
+          filenameBase: `${currentQrmpQuarter.replace(/[\s\(\)\-\:]+/g, '_')}_GST_QRMP_Returns`,
+          sheetName: sanitizeSheetName(currentQrmpQuarter),
+          rows: [headers, ...bodyRows, totalRow],
+          summaryRows: [
+            ['Metric', 'Value'],
+            ['Scheme', 'QRMP (Quarterly)'],
+            ['Quarter', currentQrmpQuarter],
+            ['Total Companies', allQrmpFilings.length],
+            [`${m1H} Filed`, `${m1F} / ${allQrmpFilings.length}`],
+            [`${m2H} Filed`, `${m2F} / ${allQrmpFilings.length}`],
+            [`${m3H} Filed`, `${m3F} / ${allQrmpFilings.length}`],
+            ['GSTR-3B Filed', `${g3bF} / ${allQrmpFilings.length}`],
+            ['Total Rent Amount (Rs)', Math.round(totalRent * 100) / 100],
+            ['Total Taxable Amount (Rs)', Math.round(totalTaxable * 100) / 100],
+            ['Total Tax Amount (Rs)', Math.round(totalTax * 100) / 100],
+            ['Exported On', new Date().toLocaleString()]
+          ],
+          toastLabel: `QRMP ${currentQrmpQuarter} (${allQrmpFilings.length} companies)`
+        };
+      }
+
+      if (scheme === 'composition') {
+        const headers = [
+          'S.NO',
+          'COMPANY / SHOP NAME',
+          'RENT OPTION',
+          'RENT AMOUNT (Rs)',
+          'CATEGORY',
+          'TAX RATE',
+          'USER NAME',
+          'GSTIN',
+          'CMP-08 STATUS',
+          'CMP-08 DATE',
+          'CMP-08 ARN',
+          'TAXABLE TURNOVER (Rs)',
+          'TAX AMOUNT (Rs)',
+          'GSTR-4 STATUS',
+          'GSTR-4 DATE',
+          'GSTR-4 ARN',
+          'REMARKS'
+        ];
+        let totalRent = 0, totalTurnover = 0, totalTax = 0, cmpF = 0, g4F = 0;
+        const bodyRows = allCompositionFilings.map((f, idx) => {
+          const rentStatus = f.rent || '';
+          const rentNum = f.rentAmount ? toNumericAmount(f.rentAmount) : 0;
+          const turnoverNum = toNumericAmount(f.taxableTurnover);
+          const taxNum = toNumericAmount(f.taxAmount);
+          totalRent += rentNum;
+          totalTurnover += turnoverNum;
+          totalTax += taxNum;
+          if (f.cmp08 === 'Filed') cmpF++;
+          if (f.gstr4 === 'Filed') g4F++;
+          return [
+            f.sno != null ? f.sno : (idx + 1),
+            f.name || '',
+            rentStatus,
+            f.rentAmount ? rentNum : '',
+            f.category || 'Trader',
+            f.taxRate || '1%',
+            f.user || '',
+            f.gst || '',
+            f.cmp08 || 'Pending', f.cmp08Date || '', f.cmp08Arn || '',
+            turnoverNum,
+            taxNum,
+            f.gstr4 || 'Pending', f.gstr4Date || '', f.gstr4Arn || '',
+            f.remarks || ''
+          ];
+        });
+        const totalRow = [
+          '', `TOTAL (${allCompositionFilings.length} Dealers)`, '', Math.round(totalRent * 100) / 100,
+          '', '', '', '',
+          `${cmpF}/${allCompositionFilings.length}`, '', '',
+          Math.round(totalTurnover * 100) / 100,
+          Math.round(totalTax * 100) / 100,
+          `${g4F}/${allCompositionFilings.length}`, '', '',
+          ''
+        ];
+        return {
+          filenameBase: `${currentCompositionQuarter.replace(/[\s\(\)\-\:]+/g, '_')}_GST_Composition_Returns`,
+          sheetName: sanitizeSheetName(currentCompositionQuarter),
+          rows: [headers, ...bodyRows, totalRow],
+          summaryRows: [
+            ['Metric', 'Value'],
+            ['Scheme', 'Composition (CMP-08 / GSTR-4)'],
+            ['Quarter', currentCompositionQuarter],
+            ['Total Dealers', allCompositionFilings.length],
+            ['CMP-08 Filed', `${cmpF} / ${allCompositionFilings.length}`],
+            ['GSTR-4 Filed', `${g4F} / ${allCompositionFilings.length}`],
+            ['Total Taxable Turnover (Rs)', Math.round(totalTurnover * 100) / 100],
+            ['Total Tax Amount (Rs)', Math.round(totalTax * 100) / 100],
+            ['Exported On', new Date().toLocaleString()]
+          ],
+          toastLabel: `Composition ${currentCompositionQuarter} (${allCompositionFilings.length} dealers)`
+        };
+      }
+
+      // Master directory
+      const companies = getUnifiedMasterCompanies() || [];
+      const headers = ['S.NO', 'SCHEME', 'COMPANY NAME', 'USER NAME', 'GSTIN', 'PREMISES / RENT', 'RENT AMOUNT (Rs)', 'FILED RETURNS', 'TOTAL TAX (Rs)', 'LATEST FILED PERIOD'];
+      const bodyRows = companies.map((c, i) => [
+        i + 1,
+        c.schemeLabel || '',
+        c.name || '',
+        c.user || '',
+        c.gst || '',
+        c.rent || 'Own',
+        c.rentAmount ? toNumericAmount(c.rentAmount) : '',
+        c.filedCount || 0,
+        toNumericAmount(c.totalTax),
+        c.latestFiledPeriod || ''
+      ]);
+      return {
+        filenameBase: `GST_Master_Compliance_Directory_${new Date().toISOString().slice(0, 10)}`,
+        sheetName: 'Master Directory',
+        rows: [headers, ...bodyRows],
+        summaryRows: [
+          ['Metric', 'Value'],
+          ['Total Companies', companies.length],
+          ['Exported On', new Date().toLocaleString()]
+        ],
+        toastLabel: `Master Directory (${companies.length} companies)`
+      };
+    }
+
     document.getElementById('btnExportExcel').addEventListener('click', () => {
-      // In live cloud / static mode, directly trigger download of master workbook
-      const link = document.createElement('a');
-      link.href = 'GST_Monthly_Returns_Tracker_FY2026-27.xlsx';
-      link.download = 'GST_Monthly_Returns_Tracker_FY2026-27.xlsx';
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      showToast('Downloading Excel workbook (.xlsx)...');
+      const exp = buildLiveExportData(currentScheme);
+      if (!exp || !exp.rows || exp.rows.length <= 1) {
+        showToast('No records available to export for this period.');
+        return;
+      }
+
+      if (window.XLSX && window.XLSX.utils) {
+        const wb = window.XLSX.utils.book_new();
+        const ws = window.XLSX.utils.aoa_to_sheet(exp.rows);
+        ws['!cols'] = computeColWidths(exp.rows);
+        window.XLSX.utils.book_append_sheet(wb, ws, exp.sheetName);
+
+        if (exp.summaryRows && exp.summaryRows.length > 0) {
+          const sumWs = window.XLSX.utils.aoa_to_sheet(exp.summaryRows);
+          sumWs['!cols'] = computeColWidths(exp.summaryRows);
+          window.XLSX.utils.book_append_sheet(wb, sumWs, 'Summary');
+        }
+
+        const filename = `${exp.filenameBase}.xlsx`;
+        window.XLSX.writeFile(wb, filename);
+        showToast(`✓ Exported live Excel: ${exp.toastLabel}`);
+      } else {
+        // Fallback if SheetJS CDN is unavailable offline
+        exportClientSideCsv(`${exp.filenameBase}.csv`, exp.rows);
+        showToast(`Excel library unavailable offline — exported live CSV for ${exp.toastLabel}`);
+      }
     });
 
     document.getElementById('btnExportCsv').addEventListener('click', () => {
-      if (currentScheme === 'monthly') {
-        const rows = [
-          ['S.NO', 'Company Name', 'RENT OPTION', 'RENT AMOUNT (Rs)', 'User Name', 'GST No', 'GSTR-1', 'GSTR-3B', 'TAXABLE AMOUNT', 'TAX AMOUNT', 'REMARKS'],
-          ...allFilings.map(f => [f.sno, f.name, f.rent || 'Rent', f.rentAmount || '', f.user || '', f.gst || '', f.gstr1 || 'Pending', f.gstr3b || 'Pending', f.taxableAmount || '', f.taxAmount || '', f.remarks || ''])
-        ];
-        exportClientSideCsv(`${currentMonth.replace(/\s+/g, '_')}_GST_Returns.csv`, rows);
-        showToast(`Downloaded CSV for ${currentMonth}!`);
-      } else if (currentScheme === 'qrmp') {
-        const qInfo = currentQrmpQuarterInfo;
-        const m1H = qInfo ? `${qInfo.m1} GSTR-1` : 'M1 GSTR-1';
-        const m2H = qInfo ? `${qInfo.m2} GSTR-1` : 'M2 GSTR-1';
-        const m3H = qInfo ? `${qInfo.m3} GSTR-1 (Compulsory)` : 'M3 GSTR-1 (Compulsory)';
-        const rows = [
-          ['S.NO', 'Company Name', 'RENT OPTION', 'RENT AMOUNT (Rs)', 'User Name', 'GST No', m1H, m2H, m3H, 'GSTR-3B (Quarterly)', 'TAXABLE AMOUNT', 'TAX AMOUNT', 'REMARKS'],
-          ...allQrmpFilings.map(f => [f.sno, f.name, f.rent || 'Rent', f.rentAmount || '', f.user || '', f.gst || '', f.m1Gstr1 || 'Pending', f.m2Gstr1 || 'Pending', f.m3Gstr1 || 'Pending', f.gstr3b || 'Pending', f.taxableAmount || '', f.taxAmount || '', f.remarks || ''])
-        ];
-        exportClientSideCsv(`${currentQrmpQuarter.replace(/[\s\(\)\-\:]+/g, '_')}_QRMP_Returns.csv`, rows);
-        showToast(`Downloaded QRMP CSV for ${currentQrmpQuarter}!`);
-      } else if (currentScheme === 'composition') {
-        const rows = [
-          ['S.NO', 'Company Name', 'Category', 'Tax Rate', 'User Name', 'GST No', 'CMP-08 (Quarterly)', 'TAXABLE TURNOVER', 'TAX AMOUNT', 'GSTR-4 (Annual)', 'REMARKS'],
-          ...allCompositionFilings.map(f => [f.sno, f.name, f.category || 'Trader', f.taxRate || '1%', f.user || '', f.gst || '', f.cmp08 || 'Pending', f.taxableTurnover || '', f.taxAmount || '', f.gstr4 || 'Pending', f.remarks || ''])
-        ];
-        exportClientSideCsv(`${currentCompositionQuarter.replace(/[\s\(\)\-\:]+/g, '_')}_Composition_Returns.csv`, rows);
-        showToast(`Downloaded Composition CSV for ${currentCompositionQuarter}!`);
-      } else if (currentScheme === 'master') {
-        exportMasterCSV();
+      const exp = buildLiveExportData(currentScheme);
+      if (!exp || !exp.rows || exp.rows.length <= 1) {
+        showToast('No records available to export for this period.');
+        return;
       }
+      exportClientSideCsv(`${exp.filenameBase}.csv`, exp.rows);
+      showToast(`✓ Exported live CSV: ${exp.toastLabel}`);
     });
 
     // Auto-Fill Guide Modal
