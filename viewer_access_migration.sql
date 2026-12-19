@@ -146,6 +146,63 @@ REVOKE ALL ON FUNCTION public.get_viewer_clientledger_data() FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.get_viewer_clientledger_data() FROM anon;
 GRANT EXECUTE ON FUNCTION public.get_viewer_clientledger_data() TO authenticated;
 
+-- 3b. Admin-only RPC to populate the Viewer Login Email dropdown
+--     Lists all Supabase Auth users with role = 'viewer' (plus any email already in client_assignments)
+CREATE OR REPLACE FUNCTION public.list_viewer_users()
+RETURNS TABLE (email text, full_name text, role text)
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = public, auth
+AS $$
+BEGIN
+  IF public.current_user_role() <> 'admin' THEN
+    RAISE EXCEPTION 'Admin access required';
+  END IF;
+
+  RETURN QUERY
+  WITH auth_viewers AS (
+    SELECT
+      lower(u.email) AS email,
+      COALESCE(
+        NULLIF(trim(u.raw_user_meta_data ->> 'full_name'), ''),
+        NULLIF(trim(u.raw_user_meta_data ->> 'name'), ''),
+        split_part(u.email, '@', 1)
+      ) AS full_name,
+      lower(COALESCE(
+        u.raw_app_meta_data ->> 'role',
+        u.raw_user_meta_data ->> 'role',
+        ''
+      )) AS role
+    FROM auth.users u
+    WHERE u.email IS NOT NULL
+      AND u.deleted_at IS NULL
+      AND lower(COALESCE(
+        u.raw_app_meta_data ->> 'role',
+        u.raw_user_meta_data ->> 'role',
+        ''
+      )) = 'viewer'
+  ),
+  assigned_emails AS (
+    SELECT DISTINCT
+      lower(a.viewer_email) AS email,
+      split_part(lower(a.viewer_email), '@', 1) AS full_name,
+      'viewer'::text AS role
+    FROM public.client_assignments a
+    WHERE a.viewer_email IS NOT NULL AND trim(a.viewer_email) <> ''
+  )
+  SELECT av.email, av.full_name, av.role FROM auth_viewers av
+  UNION
+  SELECT ae.email, ae.full_name, ae.role FROM assigned_emails ae
+  WHERE NOT EXISTS (SELECT 1 FROM auth_viewers av2 WHERE av2.email = ae.email)
+  ORDER BY 1;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.list_viewer_users() FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.list_viewer_users() FROM anon;
+GRANT EXECUTE ON FUNCTION public.list_viewer_users() TO authenticated;
+
 -- 4. Keep clientledger_data strictly Admin-only
 DROP POLICY IF EXISTS "Admin only clientledger_data" ON public.clientledger_data;
 CREATE POLICY "Admin only clientledger_data"
@@ -238,6 +295,8 @@ ON public.gst_composition_quarters FOR ALL TO authenticated
 USING (public.current_user_role() IN ('admin', 'gstr', 'viewer'))
 WITH CHECK (public.current_user_role() IN ('admin', 'gstr', 'viewer'));
 
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.client_assignments TO authenticated;
+
 -- Enable realtime on client_assignments (optional)
 DO $$
 BEGIN
@@ -247,3 +306,6 @@ BEGIN
 EXCEPTION
   WHEN duplicate_object THEN NULL;
 END $$;
+
+-- Immediately refresh Supabase PostgREST API schema cache
+NOTIFY pgrst, 'reload schema';

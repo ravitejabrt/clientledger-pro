@@ -8010,25 +8010,100 @@ WHERE id = 'main_store';`;
     })).sort((a, b) => a.name.localeCompare(b.name));
   }
 
+  function getSelectedAssignEmail() {
+    const sel = document.getElementById('assign-viewer-email');
+    const customInput = document.getElementById('assign-viewer-email-custom');
+    if (!sel) return '';
+    if (sel.value === '__custom__') {
+      return (customInput?.value || '').trim().toLowerCase();
+    }
+    return (sel.value || '').trim().toLowerCase();
+  }
+
+  function populateViewerDropdown(selectedEmail = '') {
+    const sel = document.getElementById('assign-viewer-email');
+    const customInput = document.getElementById('assign-viewer-email-custom');
+    if (!sel) return;
+
+    const users = Array.isArray(assignState.viewerUsers) ? assignState.viewerUsers : [];
+    const options = [
+      `<option value="">-- Select a viewer login --</option>`,
+      ...users.map(u => {
+        const em = String(u.email || '').trim().toLowerCase();
+        const label = (u.full_name && u.full_name.toLowerCase() !== em.split('@')[0])
+          ? `${escapeHtml(u.full_name)} (${escapeHtml(em)})`
+          : (u.full_name ? `${escapeHtml(u.full_name)} — ${escapeHtml(em)}` : escapeHtml(em));
+        return `<option value="${escapeHtml(em)}">${label}</option>`;
+      }),
+      `<option value="__custom__">+ Enter another email...</option>`
+    ];
+    sel.innerHTML = options.join('');
+
+    const target = (selectedEmail || assignState.email || '').trim().toLowerCase();
+    if (target && users.some(u => String(u.email || '').toLowerCase() === target)) {
+      sel.value = target;
+      if (customInput) customInput.classList.add('hidden');
+    } else if (target) {
+      sel.value = '__custom__';
+      if (customInput) {
+        customInput.classList.remove('hidden');
+        customInput.value = target;
+      }
+    } else {
+      sel.value = '';
+      if (customInput) customInput.classList.add('hidden');
+    }
+  }
+
+  async function onAssignViewerSelectChange() {
+    const sel = document.getElementById('assign-viewer-email');
+    const customInput = document.getElementById('assign-viewer-email-custom');
+    if (!sel) return;
+
+    if (sel.value === '__custom__') {
+      if (customInput) {
+        customInput.classList.remove('hidden');
+        customInput.focus();
+      }
+      assignState.email = '';
+      assignState.selected.clientledger = new Set();
+      updateAssignScopeBadges();
+      renderAssignClientsList();
+      setAssignStatus('Enter the viewer email address above and click Load Assignments.', 'info');
+      return;
+    }
+
+    if (customInput) customInput.classList.add('hidden');
+    if (!sel.value) {
+      assignState.email = '';
+      assignState.selected.clientledger = new Set();
+      updateAssignScopeBadges();
+      renderAssignClientsList();
+      setAssignStatus('Select a viewer user from the dropdown to view or change their assigned clients.', 'info');
+      return;
+    }
+
+    await loadViewerAssignments();
+  }
+
   function renderExistingViewerChips() {
     const chipsEl = document.getElementById('assign-existing-viewers');
-    const dlEl = document.getElementById('assign-viewer-email-list');
-    if (dlEl) {
-      dlEl.innerHTML = assignState.existingViewers
-        .map(em => `<option value="${escapeHtml(em)}">`)
-        .join('');
+    if (!chipsEl) return;
+    if (assignState.existingViewers.length === 0) {
+      chipsEl.innerHTML = '';
+      return;
     }
-    if (chipsEl) {
-      if (assignState.existingViewers.length === 0) {
-        chipsEl.innerHTML = '';
-        return;
-      }
-      chipsEl.innerHTML = `<span class="text-slate-500 font-medium">Saved viewers:</span>` +
-        assignState.existingViewers.map(em => {
-          const active = em === assignState.email;
-          return `<button type="button" onclick="document.getElementById('assign-viewer-email').value='${escapeHtml(em)}'; app.loadViewerAssignments();" class="px-2 py-0.5 rounded-full border ${active ? 'bg-violet-600 text-white border-violet-600' : 'bg-white text-slate-700 border-slate-300 hover:bg-violet-50'} transition">${escapeHtml(em)}</button>`;
-        }).join('');
-    }
+    chipsEl.innerHTML = `<span class="text-slate-500 font-medium">Assigned viewers:</span>` +
+      assignState.existingViewers.map(em => {
+        const active = em === assignState.email;
+        return `<button type="button" onclick="app.selectViewerFromChip('${escapeHtml(em)}')" class="px-2 py-0.5 rounded-full border ${active ? 'bg-violet-600 text-white border-violet-600' : 'bg-white text-slate-700 border-slate-300 hover:bg-violet-50'} transition">${escapeHtml(em)}</button>`;
+      }).join('');
+  }
+
+  async function selectViewerFromChip(email) {
+    const clean = String(email || '').trim().toLowerCase();
+    populateViewerDropdown(clean);
+    await loadViewerAssignments();
   }
 
   async function openAssignClientsModal() {
@@ -8043,7 +8118,7 @@ WHERE id = 'main_store';`;
     }
 
     openModal('assignClientsModal');
-    setAssignStatus('Loading clients from Supabase...', 'info');
+    setAssignStatus('Loading clients and viewer logins from Supabase...', 'info');
     assignState.activeScope = 'clientledger';
     assignState.selected = {
       clientledger: new Set(),
@@ -8051,11 +8126,24 @@ WHERE id = 'main_store';`;
       gst_qrmp: new Set(),
       gst_composition: new Set(),
     };
+    assignState.viewerUsers = [];
 
     try {
       await loadAssignCatalogFromSupabase(sb);
 
-      // Load list of distinct viewer emails already in client_assignments
+      // 1. Load viewer accounts from Supabase Auth via admin-only RPC
+      const userMap = new Map();
+      const { data: rpcUsers, error: rpcErr } = await sb.rpc('list_viewer_users');
+      if (!rpcErr && Array.isArray(rpcUsers)) {
+        rpcUsers.forEach(u => {
+          const em = String(u.email || '').trim().toLowerCase();
+          if (em) {
+            userMap.set(em, { email: em, full_name: u.full_name || em.split('@')[0], role: u.role || 'viewer' });
+          }
+        });
+      }
+
+      // 2. Load distinct viewer emails already saved in client_assignments
       const { data: rows, error } = await sb
         .from('client_assignments')
         .select('viewer_email');
@@ -8065,16 +8153,26 @@ WHERE id = 'main_store';`;
       } else {
         const uniq = Array.from(new Set((rows || []).map(r => String(r.viewer_email || '').trim().toLowerCase()).filter(Boolean))).sort();
         assignState.existingViewers = uniq;
-        setAssignStatus('');
+        uniq.forEach(em => {
+          if (!userMap.has(em)) {
+            userMap.set(em, { email: em, full_name: em.split('@')[0], role: 'viewer' });
+          }
+        });
+        setAssignStatus(userMap.size === 0 ? 'No viewer logins found yet. Choose "+ Enter another email..." or create a viewer user in Supabase Auth (see viewer_access_migration.sql).' : '');
       }
 
+      assignState.viewerUsers = Array.from(userMap.values()).sort((a, b) => a.email.localeCompare(b.email));
+
+      const preferred = assignState.email && userMap.has(assignState.email)
+        ? assignState.email
+        : (assignState.viewerUsers.length > 0 ? assignState.viewerUsers[0].email : '');
+
+      populateViewerDropdown(preferred);
       renderExistingViewerChips();
       updateAssignScopeBadges();
       renderAssignClientsList();
 
-      const emailInput = document.getElementById('assign-viewer-email');
-      if (emailInput && !emailInput.value && assignState.existingViewers.length > 0) {
-        emailInput.value = assignState.existingViewers[0];
+      if (preferred && !error) {
         await loadViewerAssignments();
       }
     } catch (err) {
@@ -8086,10 +8184,9 @@ WHERE id = 'main_store';`;
     if (state.userRole !== 'admin') return;
     const sb = getSupabaseClient();
     if (!sb) return;
-    const emailInput = document.getElementById('assign-viewer-email');
-    const email = (emailInput?.value || '').trim().toLowerCase();
+    const email = getSelectedAssignEmail();
     if (!email || !email.includes('@')) {
-      setAssignStatus('Please enter a valid viewer login email address.', 'warn');
+      setAssignStatus('Please select a viewer login (or enter a valid email address).', 'warn');
       return;
     }
 
@@ -8194,9 +8291,9 @@ WHERE id = 'main_store';`;
     if (state.userRole !== 'admin') return;
     const sb = getSupabaseClient();
     if (!sb) return;
-    const email = (document.getElementById('assign-viewer-email')?.value || '').trim().toLowerCase();
+    const email = getSelectedAssignEmail();
     if (!email || !email.includes('@')) {
-      setAssignStatus('Please enter a valid viewer login email address first.', 'warn');
+      setAssignStatus('Please select a viewer login or enter a valid email address first.', 'warn');
       return;
     }
     assignState.email = email;
@@ -8238,6 +8335,12 @@ WHERE id = 'main_store';`;
         assignState.existingViewers = assignState.existingViewers.filter(e => e !== email);
       }
 
+      if (!Array.isArray(assignState.viewerUsers)) assignState.viewerUsers = [];
+      if (!assignState.viewerUsers.some(u => u.email === email) && payload.length > 0) {
+        assignState.viewerUsers.push({ email, full_name: email.split('@')[0], role: 'viewer' });
+        assignState.viewerUsers.sort((a, b) => a.email.localeCompare(b.email));
+      }
+      populateViewerDropdown(email);
       renderExistingViewerChips();
       setAssignStatus(`✅ Saved ${payload.length} client assignment(s) for ${email}.`, 'success');
       showToast(`✅ Saved ${payload.length} assignment(s) for ${email}`);
@@ -8253,9 +8356,9 @@ WHERE id = 'main_store';`;
     if (state.userRole !== 'admin') return;
     const sb = getSupabaseClient();
     if (!sb) return;
-    const email = (document.getElementById('assign-viewer-email')?.value || '').trim().toLowerCase();
+    const email = getSelectedAssignEmail();
     if (!email || !email.includes('@')) {
-      setAssignStatus('Enter a viewer email first.', 'warn');
+      setAssignStatus('Select a viewer login first.', 'warn');
       return;
     }
     if (!confirm(`Remove ALL assigned clients for "${email}"?\n\nThey will no longer see any client data until reassigned.`)) return;
@@ -8388,6 +8491,8 @@ WHERE id = 'main_store';`;
     isViewerUser,
     openAssignClientsModal,
     loadViewerAssignments,
+    onAssignViewerSelectChange,
+    selectViewerFromChip,
     switchAssignScope,
     renderAssignClientsList,
     toggleAssignClient,

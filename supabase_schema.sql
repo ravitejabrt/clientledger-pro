@@ -579,6 +579,8 @@ CREATE INDEX IF NOT EXISTS idx_client_assignments_viewer_scope
 
 ALTER TABLE public.client_assignments ENABLE ROW LEVEL SECURITY;
 
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.client_assignments TO authenticated;
+
 DROP POLICY IF EXISTS "Admin manages client_assignments" ON public.client_assignments;
 CREATE POLICY "Admin manages client_assignments"
 ON public.client_assignments FOR ALL TO authenticated
@@ -675,6 +677,62 @@ REVOKE ALL ON FUNCTION public.get_viewer_clientledger_data() FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.get_viewer_clientledger_data() FROM anon;
 GRANT EXECUTE ON FUNCTION public.get_viewer_clientledger_data() TO authenticated;
 
+-- Admin-only RPC to populate the Viewer Login Email dropdown
+CREATE OR REPLACE FUNCTION public.list_viewer_users()
+RETURNS TABLE (email text, full_name text, role text)
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = public, auth
+AS $$
+BEGIN
+  IF public.current_user_role() <> 'admin' THEN
+    RAISE EXCEPTION 'Admin access required';
+  END IF;
+
+  RETURN QUERY
+  WITH auth_viewers AS (
+    SELECT
+      lower(u.email) AS email,
+      COALESCE(
+        NULLIF(trim(u.raw_user_meta_data ->> 'full_name'), ''),
+        NULLIF(trim(u.raw_user_meta_data ->> 'name'), ''),
+        split_part(u.email, '@', 1)
+      ) AS full_name,
+      lower(COALESCE(
+        u.raw_app_meta_data ->> 'role',
+        u.raw_user_meta_data ->> 'role',
+        ''
+      )) AS role
+    FROM auth.users u
+    WHERE u.email IS NOT NULL
+      AND u.deleted_at IS NULL
+      AND lower(COALESCE(
+        u.raw_app_meta_data ->> 'role',
+        u.raw_user_meta_data ->> 'role',
+        ''
+      )) = 'viewer'
+  ),
+  assigned_emails AS (
+    SELECT DISTINCT
+      lower(a.viewer_email) AS email,
+      split_part(lower(a.viewer_email), '@', 1) AS full_name,
+      'viewer'::text AS role
+    FROM public.client_assignments a
+    WHERE a.viewer_email IS NOT NULL AND trim(a.viewer_email) <> ''
+  )
+  SELECT av.email, av.full_name, av.role FROM auth_viewers av
+  UNION
+  SELECT ae.email, ae.full_name, ae.role FROM assigned_emails ae
+  WHERE NOT EXISTS (SELECT 1 FROM auth_viewers av2 WHERE av2.email = ae.email)
+  ORDER BY 1;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.list_viewer_users() FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.list_viewer_users() FROM anon;
+GRANT EXECUTE ON FUNCTION public.list_viewer_users() TO authenticated;
+
 -- Note: GSTR tables grant FULL ACCESS (FOR ALL) to admin, gstr, and viewer above.
 DROP POLICY IF EXISTS "Viewer select assigned gst_monthly_clients" ON public.gst_monthly_clients;
 DROP POLICY IF EXISTS "Viewer select assigned gst_monthly_filings" ON public.gst_monthly_filings;
@@ -686,3 +744,5 @@ DROP POLICY IF EXISTS "Viewer select gst_period_config" ON public.gst_period_con
 DROP POLICY IF EXISTS "Viewer select gst_months" ON public.gst_months;
 DROP POLICY IF EXISTS "Viewer select gst_qrmp_quarters" ON public.gst_qrmp_quarters;
 DROP POLICY IF EXISTS "Viewer select gst_composition_quarters" ON public.gst_composition_quarters;
+
+NOTIFY pgrst, 'reload schema';
