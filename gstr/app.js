@@ -3109,6 +3109,10 @@
 
       if (singleRadio) singleRadio.checked = true;
       selectEl.disabled = false;
+      const cardSingle = document.getElementById('exportCardSingle');
+      const cardAll = document.getElementById('exportCardAll');
+      if (cardSingle) cardSingle.classList.add('is-selected');
+      if (cardAll) cardAll.classList.remove('is-selected');
 
       let periods = [];
       let activePeriod = '';
@@ -3161,9 +3165,15 @@
     document.querySelectorAll('input[name="exportExcelScope"]').forEach(radio => {
       radio.addEventListener('change', () => {
         const selectEl = document.getElementById('exportExcelPeriodSelect');
+        const isAll = (radio.value === 'all' && radio.checked);
         if (selectEl) {
-          selectEl.disabled = (radio.value === 'all' && radio.checked);
+          selectEl.disabled = isAll;
         }
+        const cardSingle = document.getElementById('exportCardSingle');
+        const cardAll = document.getElementById('exportCardAll');
+        const allChecked = Boolean(document.getElementById('exportScopeAll')?.checked);
+        if (cardSingle) cardSingle.classList.toggle('is-selected', !allChecked);
+        if (cardAll) cardAll.classList.toggle('is-selected', allChecked);
       });
     });
 
