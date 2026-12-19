@@ -234,6 +234,19 @@
     return num.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   }
 
+  // Render read-only taxable amount / tax amount cell (editable only via Edit button modal)
+  function renderTaxAmountStatic(val, label = 'Taxable Amount') {
+    const formatted = formatAmount2Dec(val, false);
+    const num = parseFloat(formatted);
+    const isZero = isNaN(num) || num === 0;
+    return `
+      <div class="tax-amount-static${isZero ? ' is-zero' : ''}" title="Click the Edit button to modify ${escapeHtml(label)}">
+        <span class="tax-static-currency">₹</span>
+        <span class="tax-static-value">${escapeHtml(formatted)}</span>
+      </div>
+    `;
+  }
+
   // Safely normalize Rent Status to one of the valid dropdown options ('Rent', 'ITC', 'Own')
   function normalizeRentStatus(val, fallback = 'Rent') {
     const s = String(val || '').trim().toLowerCase();
@@ -1095,31 +1108,11 @@
         <div class="m-card-inputs">
           <div class="m-input-group">
             <label class="m-input-label">Taxable Amount (₹)</label>
-            <div class="tax-input-cell">
-              <span class="tax-currency-symbol">₹</span>
-              <input type="text" 
-                     class="taxable-amount-input" 
-                     data-id="${item.id}" 
-                     value="${item.taxableAmount ? formatAmount2Dec(item.taxableAmount) : ''}" 
-                     placeholder="0.00" 
-                     inputmode="decimal" 
-                     autocomplete="off"
-                     title="Enter Taxable Amount (e.g. 128.00, 874.56)">
-            </div>
+            ${renderTaxAmountStatic(item.taxableAmount, 'Taxable Amount')}
           </div>
           <div class="m-input-group">
             <label class="m-input-label">Tax Amount (₹)</label>
-            <div class="tax-input-cell">
-              <span class="tax-currency-symbol">₹</span>
-              <input type="text" 
-                     class="monthly-tax-amount-input" 
-                     data-id="${item.id}" 
-                     value="${item.taxAmount ? formatAmount2Dec(item.taxAmount) : ''}" 
-                     placeholder="0.00" 
-                     inputmode="decimal" 
-                     autocomplete="off"
-                     title="Enter Tax Amount (e.g. 128.00, 874.56)">
-            </div>
+            ${renderTaxAmountStatic(item.taxAmount, 'Tax Amount')}
           </div>
           <div class="m-input-group" style="grid-column: 1 / -1;">
             <label class="m-input-label">Remarks</label>
@@ -1218,30 +1211,10 @@
           </div>
         </td>
         <td>
-          <div class="tax-input-cell">
-            <span class="tax-currency-symbol">₹</span>
-            <input type="text" 
-                   class="taxable-amount-input" 
-                   data-id="${item.id}" 
-                   value="${item.taxableAmount ? formatAmount2Dec(item.taxableAmount) : ''}" 
-                   placeholder="0.00" 
-                   inputmode="decimal" 
-                   autocomplete="off"
-                   title="Enter Taxable Amount (e.g. 128.00, 874.56)">
-          </div>
+          ${renderTaxAmountStatic(item.taxableAmount, 'Taxable Amount')}
         </td>
         <td>
-          <div class="tax-input-cell">
-            <span class="tax-currency-symbol">₹</span>
-            <input type="text" 
-                   class="monthly-tax-amount-input" 
-                   data-id="${item.id}" 
-                   value="${item.taxAmount ? formatAmount2Dec(item.taxAmount) : ''}" 
-                   placeholder="0.00" 
-                   inputmode="decimal" 
-                   autocomplete="off"
-                   title="Enter Tax Amount (e.g. 128.00, 874.56)">
-          </div>
+          ${renderTaxAmountStatic(item.taxAmount, 'Tax Amount')}
         </td>
         <td>
           <input type="text" class="remarks-input" data-id="${item.id}" value="${escapeHtml(item.remarks || '')}" placeholder="Add notes...">
@@ -1507,31 +1480,11 @@
         <div class="m-card-inputs">
           <div class="m-input-group">
             <label class="m-input-label">Taxable Amount (₹)</label>
-            <div class="tax-input-cell">
-              <span class="tax-currency-symbol">₹</span>
-              <input type="text" 
-                     class="taxable-amount-input qrmp-taxable-amount-input" 
-                     data-id="${item.id}" 
-                     value="${item.taxableAmount ? formatAmount2Dec(item.taxableAmount) : ''}" 
-                     placeholder="0.00" 
-                     inputmode="decimal" 
-                     autocomplete="off"
-                     title="Enter Taxable Amount (e.g. 128.00, 874.56)">
-            </div>
+            ${renderTaxAmountStatic(item.taxableAmount, 'Taxable Amount')}
           </div>
           <div class="m-input-group">
             <label class="m-input-label">Tax Amount (₹)</label>
-            <div class="tax-input-cell">
-              <span class="tax-currency-symbol">₹</span>
-              <input type="text" 
-                     class="qrmp-tax-amount-input" 
-                     data-id="${item.id}" 
-                     value="${item.taxAmount ? formatAmount2Dec(item.taxAmount) : ''}" 
-                     placeholder="0.00" 
-                     inputmode="decimal" 
-                     autocomplete="off"
-                     title="Enter Tax Amount (e.g. 128.00, 874.56)">
-            </div>
+            ${renderTaxAmountStatic(item.taxAmount, 'Tax Amount')}
           </div>
           <div class="m-input-group" style="grid-column: 1 / -1;">
             <label class="m-input-label">Remarks</label>
@@ -1661,32 +1614,12 @@
 
         <!-- Taxable Amount -->
         <td>
-          <div class="tax-input-cell">
-            <span class="tax-currency-symbol">₹</span>
-            <input type="text" 
-                   class="taxable-amount-input qrmp-taxable-amount-input" 
-                   data-id="${item.id}" 
-                   value="${item.taxableAmount ? formatAmount2Dec(item.taxableAmount) : ''}" 
-                   placeholder="0.00" 
-                   inputmode="decimal" 
-                   autocomplete="off"
-                   title="Enter Taxable Amount (e.g. 128.00, 874.56)">
-          </div>
+          ${renderTaxAmountStatic(item.taxableAmount, 'Taxable Amount')}
         </td>
 
         <!-- Tax Amount -->
         <td>
-          <div class="tax-input-cell">
-            <span class="tax-currency-symbol">₹</span>
-            <input type="text" 
-                   class="qrmp-tax-amount-input" 
-                   data-id="${item.id}" 
-                   value="${item.taxAmount ? formatAmount2Dec(item.taxAmount) : ''}" 
-                   placeholder="0.00" 
-                   inputmode="decimal" 
-                   autocomplete="off"
-                   title="Enter Tax Amount (e.g. 128.00, 874.56)">
-          </div>
+          ${renderTaxAmountStatic(item.taxAmount, 'Tax Amount')}
         </td>
 
         <!-- Remarks -->
@@ -1916,31 +1849,11 @@
         <div class="m-card-inputs m-inputs-comp">
           <div class="m-input-group">
             <label class="m-input-label">Taxable Turnover (₹)</label>
-            <div class="tax-input-cell">
-              <span class="tax-currency-symbol">₹</span>
-              <input type="text" 
-                     class="taxable-amount-input comp-turnover-input" 
-                     data-id="${item.id}" 
-                     value="${item.taxableTurnover ? formatAmount2Dec(item.taxableTurnover) : ''}" 
-                     placeholder="0.00" 
-                     inputmode="decimal" 
-                     autocomplete="off"
-                     title="Enter Taxable Turnover (e.g. 128.00, 874.56)">
-            </div>
+            ${renderTaxAmountStatic(item.taxableTurnover, 'Taxable Turnover')}
           </div>
           <div class="m-input-group">
             <label class="m-input-label">Tax Amount (₹)</label>
-            <div class="tax-input-cell">
-              <span class="tax-currency-symbol">₹</span>
-              <input type="text" 
-                     class="taxable-amount-input comp-tax-input" 
-                     data-id="${item.id}" 
-                     value="${item.taxAmount ? formatAmount2Dec(item.taxAmount) : ''}" 
-                     placeholder="0.00" 
-                     inputmode="decimal" 
-                     autocomplete="off"
-                     title="Enter Tax Amount (e.g. 128.00, 874.56)">
-            </div>
+            ${renderTaxAmountStatic(item.taxAmount, 'Tax Amount')}
           </div>
           <div class="m-input-group" style="grid-column: 1 / -1;">
             <label class="m-input-label">Remarks</label>
@@ -2025,32 +1938,12 @@
 
         <!-- Taxable Turnover -->
         <td>
-          <div class="tax-input-cell">
-            <span class="tax-currency-symbol">₹</span>
-            <input type="text" 
-                   class="taxable-amount-input comp-turnover-input" 
-                   data-id="${item.id}" 
-                   value="${item.taxableTurnover ? formatAmount2Dec(item.taxableTurnover) : ''}" 
-                   placeholder="0.00" 
-                   inputmode="decimal" 
-                   autocomplete="off"
-                   title="Enter Taxable Turnover (e.g. 128.00, 874.56)">
-          </div>
+          ${renderTaxAmountStatic(item.taxableTurnover, 'Taxable Turnover')}
         </td>
 
         <!-- Tax Amount -->
         <td>
-          <div class="tax-input-cell">
-            <span class="tax-currency-symbol">₹</span>
-            <input type="text" 
-                   class="taxable-amount-input comp-tax-input" 
-                   data-id="${item.id}" 
-                   value="${item.taxAmount ? formatAmount2Dec(item.taxAmount) : ''}" 
-                   placeholder="0.00" 
-                   inputmode="decimal" 
-                   autocomplete="off"
-                   title="Enter Tax Amount (e.g. 128.00, 874.56)">
-          </div>
+          ${renderTaxAmountStatic(item.taxAmount, 'Tax Amount')}
         </td>
 
         <!-- GSTR-4 Annual Return -->
@@ -2537,71 +2430,6 @@
           await updateFiling(clientId, { remarks: newRemarks });
           showToast('Remarks saved');
         }
-
-        if (e.target.classList.contains('taxable-amount-input')) {
-          const clientId = e.target.getAttribute('data-id');
-          const formatted = parseSafe2Dec(e.target.value);
-          e.target.value = formatted;
-          await updateFiling(clientId, { taxableAmount: formatted });
-          showToast(`Taxable amount saved (${formatted ? '₹ ' + formatted : '₹ 0.00'})`);
-        }
-
-        if (e.target.classList.contains('monthly-tax-amount-input')) {
-          const clientId = e.target.getAttribute('data-id');
-          const formatted = parseSafe2Dec(e.target.value);
-          e.target.value = formatted;
-          await updateFiling(clientId, { taxAmount: formatted });
-          showToast(`Tax amount saved (${formatted ? '₹ ' + formatted : '₹ 0.00'})`);
-        }
-      });
-
-      container.addEventListener('keydown', (e) => {
-        if (e.target.classList.contains('taxable-amount-input') || e.target.classList.contains('monthly-tax-amount-input')) {
-          if (['Backspace', 'Delete', 'Tab', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
-          if (e.key === 'Enter') { e.target.blur(); return; }
-          if (e.ctrlKey || e.metaKey) return;
-          if (e.key === '.') {
-            if (e.target.value.includes('.')) e.preventDefault();
-            return;
-          }
-          if (!/^[0-9]$/.test(e.key)) e.preventDefault();
-        }
-      });
-
-      container.addEventListener('input', (e) => {
-        if (e.target.classList.contains('taxable-amount-input') || e.target.classList.contains('monthly-tax-amount-input')) {
-          const val = e.target.value;
-          const clean = sanitizeDecimalInput(val);
-          if (val !== clean) e.target.value = clean;
-        }
-      });
-
-      container.addEventListener('blur', async (e) => {
-        if (e.target.classList.contains('taxable-amount-input')) {
-          const clientId = e.target.getAttribute('data-id');
-          const formatted = parseSafe2Dec(e.target.value);
-          if (e.target.value !== formatted) {
-            e.target.value = formatted;
-            await updateFiling(clientId, { taxableAmount: formatted });
-          }
-        }
-        if (e.target.classList.contains('monthly-tax-amount-input')) {
-          const clientId = e.target.getAttribute('data-id');
-          const formatted = parseSafe2Dec(e.target.value);
-          if (e.target.value !== formatted) {
-            e.target.value = formatted;
-            await updateFiling(clientId, { taxAmount: formatted });
-          }
-        }
-      }, true);
-
-      container.addEventListener('paste', (e) => {
-        if (e.target.classList.contains('taxable-amount-input') || e.target.classList.contains('monthly-tax-amount-input')) {
-          e.preventDefault();
-          const text = (e.clipboardData || window.clipboardData).getData('text') || '';
-          const clean = sanitizeDecimalInput(text);
-          document.execCommand('insertText', false, clean);
-        }
       });
 
       container.addEventListener('click', async (e) => {
@@ -2809,72 +2637,6 @@
           await updateQrmpFiling(clientId, { remarks: e.target.value.trim() });
           showToast('Remarks saved');
         }
-
-        if (e.target.classList.contains('qrmp-taxable-amount-input')) {
-          const clientId = e.target.getAttribute('data-id');
-          const formatted = parseSafe2Dec(e.target.value);
-          e.target.value = formatted;
-          await updateQrmpFiling(clientId, { taxableAmount: formatted });
-          showToast(`Taxable amount saved (${formatted ? '₹ ' + formatted : '₹ 0.00'})`);
-        }
-
-        if (e.target.classList.contains('qrmp-tax-amount-input')) {
-          const clientId = e.target.getAttribute('data-id');
-          const formatted = parseSafe2Dec(e.target.value);
-          e.target.value = formatted;
-          await updateQrmpFiling(clientId, { taxAmount: formatted });
-          showToast(`Tax amount saved (${formatted ? '₹ ' + formatted : '₹ 0.00'})`);
-        }
-      });
-
-      // Number & decimal validation for QRMP taxable amount & tax amount
-      container.addEventListener('keydown', (e) => {
-        if (e.target.classList.contains('qrmp-taxable-amount-input') || e.target.classList.contains('qrmp-tax-amount-input')) {
-          if (['Backspace', 'Delete', 'Tab', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
-          if (e.key === 'Enter') { e.target.blur(); return; }
-          if (e.ctrlKey || e.metaKey) return;
-          if (e.key === '.') {
-            if (e.target.value.includes('.')) e.preventDefault();
-            return;
-          }
-          if (!/^[0-9]$/.test(e.key)) e.preventDefault();
-        }
-      });
-
-      container.addEventListener('input', (e) => {
-        if (e.target.classList.contains('qrmp-taxable-amount-input') || e.target.classList.contains('qrmp-tax-amount-input')) {
-          const val = e.target.value;
-          const clean = sanitizeDecimalInput(val);
-          if (val !== clean) e.target.value = clean;
-        }
-      });
-
-      container.addEventListener('blur', async (e) => {
-        if (e.target.classList.contains('qrmp-taxable-amount-input')) {
-          const clientId = e.target.getAttribute('data-id');
-          const formatted = parseSafe2Dec(e.target.value);
-          if (e.target.value !== formatted) {
-            e.target.value = formatted;
-            await updateQrmpFiling(clientId, { taxableAmount: formatted });
-          }
-        }
-        if (e.target.classList.contains('qrmp-tax-amount-input')) {
-          const clientId = e.target.getAttribute('data-id');
-          const formatted = parseSafe2Dec(e.target.value);
-          if (e.target.value !== formatted) {
-            e.target.value = formatted;
-            await updateQrmpFiling(clientId, { taxAmount: formatted });
-          }
-        }
-      }, true);
-
-      container.addEventListener('paste', (e) => {
-        if (e.target.classList.contains('qrmp-taxable-amount-input') || e.target.classList.contains('qrmp-tax-amount-input')) {
-          e.preventDefault();
-          const text = (e.clipboardData || window.clipboardData).getData('text') || '';
-          const clean = sanitizeDecimalInput(text);
-          document.execCommand('insertText', false, clean);
-        }
       });
     });
 
@@ -2946,98 +2708,6 @@
           const clientId = e.target.getAttribute('data-id');
           await updateCompositionFiling(clientId, { remarks: e.target.value.trim() });
           showToast('Remarks saved');
-        }
-
-        if (e.target.classList.contains('comp-turnover-input')) {
-          const clientId = e.target.getAttribute('data-id');
-          const formatted = parseSafe2Dec(e.target.value);
-          e.target.value = formatted;
-          const item = allCompositionFilings.find(f => f.id === clientId);
-          const rateNum = item && item.taxRate ? (parseFloat(item.taxRate) || 1) : 1;
-          const computedTax = formatted ? ((parseFloat(formatted) * rateNum) / 100).toFixed(2) : '';
-
-          await updateCompositionFiling(clientId, { 
-            taxableTurnover: formatted, 
-            taxAmount: computedTax 
-          });
-
-          // Sync sibling tax input in table or card
-          const parentRow = e.target.closest('tr') || e.target.closest('.mobile-shop-card') || e.target.closest('.m-shop-card');
-          if (parentRow) {
-            const taxInput = parentRow.querySelector('.comp-tax-input');
-            if (taxInput) taxInput.value = computedTax;
-          }
-          showToast(`Turnover & Tax saved (${formatted ? '₹ ' + formatted : '₹ 0.00'})`);
-        }
-
-        if (e.target.classList.contains('comp-tax-input')) {
-          const clientId = e.target.getAttribute('data-id');
-          const formatted = parseSafe2Dec(e.target.value);
-          e.target.value = formatted;
-          await updateCompositionFiling(clientId, { taxAmount: formatted });
-          showToast(`Tax amount saved (${formatted ? '₹ ' + formatted : '₹ 0.00'})`);
-        }
-      });
-
-      // Number & decimal validation for Composition inputs
-      container.addEventListener('keydown', (e) => {
-        if (e.target.classList.contains('comp-turnover-input') || e.target.classList.contains('comp-tax-input')) {
-          if (['Backspace', 'Delete', 'Tab', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
-          if (e.key === 'Enter') { e.target.blur(); return; }
-          if (e.ctrlKey || e.metaKey) return;
-          if (e.key === '.') {
-            if (e.target.value.includes('.')) e.preventDefault();
-            return;
-          }
-          if (!/^[0-9]$/.test(e.key)) e.preventDefault();
-        }
-      });
-
-      container.addEventListener('input', (e) => {
-        if (e.target.classList.contains('comp-turnover-input') || e.target.classList.contains('comp-tax-input')) {
-          const val = e.target.value;
-          const clean = sanitizeDecimalInput(val);
-          if (val !== clean) e.target.value = clean;
-        }
-      });
-
-      container.addEventListener('blur', async (e) => {
-        if (e.target.classList.contains('comp-turnover-input')) {
-          const clientId = e.target.getAttribute('data-id');
-          const formatted = parseSafe2Dec(e.target.value);
-          if (e.target.value !== formatted) {
-            e.target.value = formatted;
-            const item = allCompositionFilings.find(f => f.id === clientId);
-            const rateNum = item && item.taxRate ? (parseFloat(item.taxRate) || 1) : 1;
-            const computedTax = formatted ? ((parseFloat(formatted) * rateNum) / 100).toFixed(2) : '';
-            await updateCompositionFiling(clientId, { 
-              taxableTurnover: formatted, 
-              taxAmount: computedTax 
-            });
-            const parentRow = e.target.closest('tr') || e.target.closest('.mobile-shop-card') || e.target.closest('.m-shop-card');
-            if (parentRow) {
-              const taxInput = parentRow.querySelector('.comp-tax-input');
-              if (taxInput) taxInput.value = computedTax;
-            }
-          }
-        }
-
-        if (e.target.classList.contains('comp-tax-input')) {
-          const clientId = e.target.getAttribute('data-id');
-          const formatted = parseSafe2Dec(e.target.value);
-          if (e.target.value !== formatted) {
-            e.target.value = formatted;
-            await updateCompositionFiling(clientId, { taxAmount: formatted });
-          }
-        }
-      }, true);
-
-      container.addEventListener('paste', (e) => {
-        if (e.target.classList.contains('comp-turnover-input') || e.target.classList.contains('comp-tax-input')) {
-          e.preventDefault();
-          const text = (e.clipboardData || window.clipboardData).getData('text') || '';
-          const clean = sanitizeDecimalInput(text);
-          document.execCommand('insertText', false, clean);
         }
       });
     });
