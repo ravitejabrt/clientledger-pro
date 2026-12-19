@@ -2782,8 +2782,10 @@
       document.body.removeChild(link);
     }
 
-    function buildLiveExportData(scheme) {
+    function buildLiveExportData(scheme, targetPeriod = null, customFilings = null, customQuarterInfo = null) {
       if (scheme === 'monthly') {
+        const periodLabel = targetPeriod || currentMonth;
+        const list = Array.isArray(customFilings) ? customFilings : allFilings;
         const headers = [
           'S.NO',
           'COMPANY / SHOP NAME',
@@ -2802,7 +2804,7 @@
           'REMARKS'
         ];
         let totalRent = 0, totalTaxable = 0, totalTax = 0, g1Filed = 0, g3bFiled = 0;
-        const bodyRows = allFilings.map((f, idx) => {
+        const bodyRows = list.map((f, idx) => {
           const rentStatus = f.rent || 'Rent';
           const rentNum = rentStatus === 'Rent' ? toNumericAmount(f.rentAmount || f.suggestedRentAmount) : 0;
           const taxableNum = toNumericAmount(f.taxableAmount);
@@ -2830,39 +2832,46 @@
             f.remarks || ''
           ];
         });
+        totalRent = Math.round(totalRent * 100) / 100;
+        totalTaxable = Math.round(totalTaxable * 100) / 100;
+        totalTax = Math.round(totalTax * 100) / 100;
         const totalRow = [
-          '', `TOTAL (${allFilings.length} Shops)`, '', Math.round(totalRent * 100) / 100,
-          '', '', `${g1Filed} / ${allFilings.length} Filed`, '', '',
-          `${g3bFiled} / ${allFilings.length} Filed`, '', '',
-          Math.round(totalTaxable * 100) / 100,
-          Math.round(totalTax * 100) / 100,
+          '', `TOTAL (${list.length} Shops)`, '', totalRent,
+          '', '', `${g1Filed} / ${list.length} Filed`, '', '',
+          `${g3bFiled} / ${list.length} Filed`, '', '',
+          totalTaxable,
+          totalTax,
           ''
         ];
         return {
-          filenameBase: `${currentMonth.replace(/\s+/g, '_')}_GST_Monthly_Returns`,
-          sheetName: sanitizeSheetName(currentMonth),
+          period: periodLabel,
+          filenameBase: `${periodLabel.replace(/\s+/g, '_')}_GST_Monthly_Returns`,
+          sheetName: sanitizeSheetName(periodLabel),
           rows: [headers, ...bodyRows, totalRow],
+          stats: { count: list.length, g1Filed, g3bFiled, totalRent, totalTaxable, totalTax },
           summaryRows: [
             ['Metric', 'Value'],
             ['Scheme', 'Monthly (Regular 3B)'],
-            ['Return Period', currentMonth],
-            ['Total Registered Shops', allFilings.length],
-            ['GSTR-1 Filed', `${g1Filed} / ${allFilings.length}`],
-            ['GSTR-3B Filed', `${g3bFiled} / ${allFilings.length}`],
-            ['Total Rent Amount (Rs)', Math.round(totalRent * 100) / 100],
-            ['Total Taxable Amount (Rs)', Math.round(totalTaxable * 100) / 100],
-            ['Total Tax Amount (Rs)', Math.round(totalTax * 100) / 100],
+            ['Return Period', periodLabel],
+            ['Total Registered Shops', list.length],
+            ['GSTR-1 Filed', `${g1Filed} / ${list.length}`],
+            ['GSTR-3B Filed', `${g3bFiled} / ${list.length}`],
+            ['Total Rent Amount (Rs)', totalRent],
+            ['Total Taxable Amount (Rs)', totalTaxable],
+            ['Total Tax Amount (Rs)', totalTax],
             ['Exported On', new Date().toLocaleString()]
           ],
-          toastLabel: `Monthly ${currentMonth} (${allFilings.length} shops)`
+          toastLabel: `Monthly ${periodLabel} (${list.length} shops)`
         };
       }
 
       if (scheme === 'qrmp') {
-        const qInfo = currentQrmpQuarterInfo;
-        const m1H = qInfo ? qInfo.m1 : 'M1';
-        const m2H = qInfo ? qInfo.m2 : 'M2';
-        const m3H = qInfo ? `${qInfo.m3} (Compulsory)` : 'M3 (Compulsory)';
+        const periodLabel = targetPeriod || currentQrmpQuarter;
+        const list = Array.isArray(customFilings) ? customFilings : allQrmpFilings;
+        const qInfo = customQuarterInfo || qrmpQuartersList.find(q => q.name === periodLabel) || currentQrmpQuarterInfo;
+        const m1H = qInfo && qInfo.m1 ? qInfo.m1 : 'M1';
+        const m2H = qInfo && qInfo.m2 ? qInfo.m2 : 'M2';
+        const m3H = qInfo && qInfo.m3 ? `${qInfo.m3} (Compulsory)` : 'M3 (Compulsory)';
         const headers = [
           'S.NO',
           'COMPANY / SHOP NAME',
@@ -2887,7 +2896,7 @@
           'REMARKS'
         ];
         let totalRent = 0, totalTaxable = 0, totalTax = 0, m1F = 0, m2F = 0, m3F = 0, g3bF = 0;
-        const bodyRows = allQrmpFilings.map((f, idx) => {
+        const bodyRows = list.map((f, idx) => {
           const rentStatus = f.rent || 'Rent';
           const rentNum = rentStatus === 'Rent' ? toNumericAmount(f.rentAmount) : 0;
           const taxableNum = toNumericAmount(f.taxableAmount);
@@ -2915,40 +2924,47 @@
             f.remarks || ''
           ];
         });
+        totalRent = Math.round(totalRent * 100) / 100;
+        totalTaxable = Math.round(totalTaxable * 100) / 100;
+        totalTax = Math.round(totalTax * 100) / 100;
         const totalRow = [
-          '', `TOTAL (${allQrmpFilings.length} Companies)`, '', Math.round(totalRent * 100) / 100,
+          '', `TOTAL (${list.length} Companies)`, '', totalRent,
           '', '',
-          `${m1F}/${allQrmpFilings.length}`, '', '',
-          `${m2F}/${allQrmpFilings.length}`, '', '',
-          `${m3F}/${allQrmpFilings.length}`, '', '',
-          `${g3bF}/${allQrmpFilings.length}`, '', '',
-          Math.round(totalTaxable * 100) / 100,
-          Math.round(totalTax * 100) / 100,
+          `${m1F}/${list.length}`, '', '',
+          `${m2F}/${list.length}`, '', '',
+          `${m3F}/${list.length}`, '', '',
+          `${g3bF}/${list.length}`, '', '',
+          totalTaxable,
+          totalTax,
           ''
         ];
         return {
-          filenameBase: `${currentQrmpQuarter.replace(/[\s\(\)\-\:]+/g, '_')}_GST_QRMP_Returns`,
-          sheetName: sanitizeSheetName(currentQrmpQuarter),
+          period: periodLabel,
+          filenameBase: `${periodLabel.replace(/[\s\(\)\-\:]+/g, '_')}_GST_QRMP_Returns`,
+          sheetName: sanitizeSheetName(periodLabel),
           rows: [headers, ...bodyRows, totalRow],
+          stats: { count: list.length, m1F, m2F, m3F, g3bF, totalRent, totalTaxable, totalTax },
           summaryRows: [
             ['Metric', 'Value'],
             ['Scheme', 'QRMP (Quarterly)'],
-            ['Quarter', currentQrmpQuarter],
-            ['Total Companies', allQrmpFilings.length],
-            [`${m1H} Filed`, `${m1F} / ${allQrmpFilings.length}`],
-            [`${m2H} Filed`, `${m2F} / ${allQrmpFilings.length}`],
-            [`${m3H} Filed`, `${m3F} / ${allQrmpFilings.length}`],
-            ['GSTR-3B Filed', `${g3bF} / ${allQrmpFilings.length}`],
-            ['Total Rent Amount (Rs)', Math.round(totalRent * 100) / 100],
-            ['Total Taxable Amount (Rs)', Math.round(totalTaxable * 100) / 100],
-            ['Total Tax Amount (Rs)', Math.round(totalTax * 100) / 100],
+            ['Quarter', periodLabel],
+            ['Total Companies', list.length],
+            [`${m1H} Filed`, `${m1F} / ${list.length}`],
+            [`${m2H} Filed`, `${m2F} / ${list.length}`],
+            [`${m3H} Filed`, `${m3F} / ${list.length}`],
+            ['GSTR-3B Filed', `${g3bF} / ${list.length}`],
+            ['Total Rent Amount (Rs)', totalRent],
+            ['Total Taxable Amount (Rs)', totalTaxable],
+            ['Total Tax Amount (Rs)', totalTax],
             ['Exported On', new Date().toLocaleString()]
           ],
-          toastLabel: `QRMP ${currentQrmpQuarter} (${allQrmpFilings.length} companies)`
+          toastLabel: `QRMP ${periodLabel} (${list.length} companies)`
         };
       }
 
       if (scheme === 'composition') {
+        const periodLabel = targetPeriod || currentCompositionQuarter;
+        const list = Array.isArray(customFilings) ? customFilings : allCompositionFilings;
         const headers = [
           'S.NO',
           'COMPANY / SHOP NAME',
@@ -2969,7 +2985,7 @@
           'REMARKS'
         ];
         let totalRent = 0, totalTurnover = 0, totalTax = 0, cmpF = 0, g4F = 0;
-        const bodyRows = allCompositionFilings.map((f, idx) => {
+        const bodyRows = list.map((f, idx) => {
           const rentStatus = f.rent || '';
           const rentNum = f.rentAmount ? toNumericAmount(f.rentAmount) : 0;
           const turnoverNum = toNumericAmount(f.taxableTurnover);
@@ -2995,31 +3011,36 @@
             f.remarks || ''
           ];
         });
+        totalRent = Math.round(totalRent * 100) / 100;
+        totalTurnover = Math.round(totalTurnover * 100) / 100;
+        totalTax = Math.round(totalTax * 100) / 100;
         const totalRow = [
-          '', `TOTAL (${allCompositionFilings.length} Dealers)`, '', Math.round(totalRent * 100) / 100,
+          '', `TOTAL (${list.length} Dealers)`, '', totalRent,
           '', '', '', '',
-          `${cmpF}/${allCompositionFilings.length}`, '', '',
-          Math.round(totalTurnover * 100) / 100,
-          Math.round(totalTax * 100) / 100,
-          `${g4F}/${allCompositionFilings.length}`, '', '',
+          `${cmpF}/${list.length}`, '', '',
+          totalTurnover,
+          totalTax,
+          `${g4F}/${list.length}`, '', '',
           ''
         ];
         return {
-          filenameBase: `${currentCompositionQuarter.replace(/[\s\(\)\-\:]+/g, '_')}_GST_Composition_Returns`,
-          sheetName: sanitizeSheetName(currentCompositionQuarter),
+          period: periodLabel,
+          filenameBase: `${periodLabel.replace(/[\s\(\)\-\:]+/g, '_')}_GST_Composition_Returns`,
+          sheetName: sanitizeSheetName(periodLabel),
           rows: [headers, ...bodyRows, totalRow],
+          stats: { count: list.length, cmpF, g4F, totalRent, totalTaxable: totalTurnover, totalTax },
           summaryRows: [
             ['Metric', 'Value'],
             ['Scheme', 'Composition (CMP-08 / GSTR-4)'],
-            ['Quarter', currentCompositionQuarter],
-            ['Total Dealers', allCompositionFilings.length],
-            ['CMP-08 Filed', `${cmpF} / ${allCompositionFilings.length}`],
-            ['GSTR-4 Filed', `${g4F} / ${allCompositionFilings.length}`],
-            ['Total Taxable Turnover (Rs)', Math.round(totalTurnover * 100) / 100],
-            ['Total Tax Amount (Rs)', Math.round(totalTax * 100) / 100],
+            ['Quarter', periodLabel],
+            ['Total Dealers', list.length],
+            ['CMP-08 Filed', `${cmpF} / ${list.length}`],
+            ['GSTR-4 Filed', `${g4F} / ${list.length}`],
+            ['Total Taxable Turnover (Rs)', totalTurnover],
+            ['Total Tax Amount (Rs)', totalTax],
             ['Exported On', new Date().toLocaleString()]
           ],
-          toastLabel: `Composition ${currentCompositionQuarter} (${allCompositionFilings.length} dealers)`
+          toastLabel: `Composition ${periodLabel} (${list.length} dealers)`
         };
       }
 
@@ -3051,13 +3072,7 @@
       };
     }
 
-    document.getElementById('btnExportExcel').addEventListener('click', () => {
-      const exp = buildLiveExportData(currentScheme);
-      if (!exp || !exp.rows || exp.rows.length <= 1) {
-        showToast('No records available to export for this period.');
-        return;
-      }
-
+    function writeSingleExcelWorkbook(exp) {
       if (window.XLSX && window.XLSX.utils) {
         const wb = window.XLSX.utils.book_new();
         const ws = window.XLSX.utils.aoa_to_sheet(exp.rows);
@@ -3069,15 +3084,217 @@
           sumWs['!cols'] = computeColWidths(exp.summaryRows);
           window.XLSX.utils.book_append_sheet(wb, sumWs, 'Summary');
         }
-
-        const filename = `${exp.filenameBase}.xlsx`;
-        window.XLSX.writeFile(wb, filename);
+        window.XLSX.writeFile(wb, `${exp.filenameBase}.xlsx`);
         showToast(`✓ Exported live Excel: ${exp.toastLabel}`);
       } else {
-        // Fallback if SheetJS CDN is unavailable offline
         exportClientSideCsv(`${exp.filenameBase}.csv`, exp.rows);
         showToast(`Excel library unavailable offline — exported live CSV for ${exp.toastLabel}`);
       }
+    }
+
+    function openExportExcelModal() {
+      const modal = document.getElementById('modalExportExcel');
+      const selectEl = document.getElementById('exportExcelPeriodSelect');
+      const titleEl = document.getElementById('modalExportExcelTitle');
+      const singleLabel = document.getElementById('exportSingleLabel');
+      const allLabel = document.getElementById('exportAllLabel');
+      const allDesc = document.getElementById('exportAllDesc');
+      const singleRadio = document.getElementById('exportScopeSingle');
+
+      if (!modal || !selectEl) {
+        const exp = buildLiveExportData(currentScheme);
+        if (exp && exp.rows && exp.rows.length > 1) writeSingleExcelWorkbook(exp);
+        return;
+      }
+
+      if (singleRadio) singleRadio.checked = true;
+      selectEl.disabled = false;
+
+      let periods = [];
+      let activePeriod = '';
+      if (currentScheme === 'monthly') {
+        periods = getAvailableMonthlyReturnPeriods();
+        activePeriod = currentMonth;
+        if (titleEl) titleEl.textContent = 'Export Monthly Returns to Excel (.xlsx)';
+        if (singleLabel) singleLabel.textContent = 'Single Month';
+        if (allLabel) allLabel.textContent = `All Months (${periods.length} Months — One Workbook)`;
+        if (allDesc) allDesc.textContent = 'Creates a Summary sheet plus a separate sheet for every available month.';
+      } else if (currentScheme === 'qrmp') {
+        periods = getAvailableQrmpQuarters();
+        activePeriod = currentQrmpQuarter;
+        if (titleEl) titleEl.textContent = 'Export QRMP Returns to Excel (.xlsx)';
+        if (singleLabel) singleLabel.textContent = 'Single Quarter';
+        if (allLabel) allLabel.textContent = `All Quarters (${periods.length} Quarters — One Workbook)`;
+        if (allDesc) allDesc.textContent = 'Creates a Summary sheet plus a separate sheet for every available QRMP quarter.';
+      } else if (currentScheme === 'composition') {
+        periods = getAvailableCompositionQuarters();
+        activePeriod = currentCompositionQuarter;
+        if (titleEl) titleEl.textContent = 'Export Composition Returns to Excel (.xlsx)';
+        if (singleLabel) singleLabel.textContent = 'Single Quarter';
+        if (allLabel) allLabel.textContent = `All Quarters (${periods.length} Quarters — One Workbook)`;
+        if (allDesc) allDesc.textContent = 'Creates a Summary sheet plus a separate sheet for every available Composition quarter.';
+      }
+
+      selectEl.innerHTML = periods.map(p =>
+        `<option value="${escapeHtml(p.name)}" ${p.name === activePeriod ? 'selected' : ''}>${escapeHtml(p.name)}</option>`
+      ).join('');
+
+      modal.style.display = 'flex';
+    }
+
+    async function fetchLiveFilingsForExport(scheme, periodName) {
+      if (scheme === 'monthly') {
+        const res = await apiFetch(`/api/filings/${encodeURIComponent(periodName)}`);
+        return (res && Array.isArray(res.filings)) ? res.filings : [];
+      }
+      if (scheme === 'qrmp') {
+        const res = await apiFetch(`/api/qrmp/filings/${encodeURIComponent(periodName)}`);
+        return (res && Array.isArray(res.filings)) ? res.filings : [];
+      }
+      if (scheme === 'composition') {
+        const res = await apiFetch(`/api/composition/filings/${encodeURIComponent(periodName)}`);
+        return (res && Array.isArray(res.filings)) ? res.filings : [];
+      }
+      return [];
+    }
+
+    document.querySelectorAll('input[name="exportExcelScope"]').forEach(radio => {
+      radio.addEventListener('change', () => {
+        const selectEl = document.getElementById('exportExcelPeriodSelect');
+        if (selectEl) {
+          selectEl.disabled = (radio.value === 'all' && radio.checked);
+        }
+      });
+    });
+
+    const btnConfirmExportExcel = document.getElementById('btnConfirmExportExcel');
+    if (btnConfirmExportExcel) {
+      btnConfirmExportExcel.addEventListener('click', async () => {
+        const modal = document.getElementById('modalExportExcel');
+        const scopeAll = document.getElementById('exportScopeAll')?.checked;
+        const selectedPeriod = document.getElementById('exportExcelPeriodSelect')?.value || '';
+        const prevHtml = btnConfirmExportExcel.innerHTML;
+        btnConfirmExportExcel.disabled = true;
+        btnConfirmExportExcel.textContent = 'Exporting...';
+
+        try {
+          if (!scopeAll) {
+            const target = selectedPeriod || (currentScheme === 'monthly' ? currentMonth : (currentScheme === 'qrmp' ? currentQrmpQuarter : currentCompositionQuarter));
+            const filings = await fetchLiveFilingsForExport(currentScheme, target);
+            const exp = buildLiveExportData(currentScheme, target, filings);
+            if (!exp || !exp.rows || exp.rows.length <= 1) {
+              showToast(`No records found for ${target}.`);
+              return;
+            }
+            writeSingleExcelWorkbook(exp);
+            if (modal) modal.style.display = 'none';
+            return;
+          }
+
+          // ALL PERIODS: multi-sheet workbook
+          if (!(window.XLSX && window.XLSX.utils)) {
+            showToast('Excel library unavailable offline. Please select a single period to export CSV.');
+            return;
+          }
+
+          let periods = [];
+          if (currentScheme === 'monthly') periods = getAvailableMonthlyReturnPeriods();
+          else if (currentScheme === 'qrmp') periods = getAvailableQrmpQuarters();
+          else if (currentScheme === 'composition') periods = getAvailableCompositionQuarters();
+
+          if (!periods || periods.length === 0) {
+            showToast('No available periods found to export.');
+            return;
+          }
+
+          const wb = window.XLSX.utils.book_new();
+          const sheetExports = [];
+          const usedSheetNames = new Set(['Summary']);
+
+          for (const p of periods) {
+            const filings = await fetchLiveFilingsForExport(currentScheme, p.name);
+            const exp = buildLiveExportData(currentScheme, p.name, filings, p);
+            let sName = exp.sheetName;
+            let suffix = 2;
+            while (usedSheetNames.has(sName)) {
+              sName = sanitizeSheetName(`${exp.sheetName.slice(0, 27)}_${suffix++}`);
+            }
+            usedSheetNames.add(sName);
+            exp.sheetName = sName;
+            sheetExports.push(exp);
+          }
+
+          // Build consolidated Summary sheet first
+          let summaryRows = [];
+          let grandRent = 0, grandTaxable = 0, grandTax = 0;
+          if (currentScheme === 'monthly') {
+            summaryRows.push(['MONTH', 'TOTAL SHOPS', 'GSTR-1 FILED', 'GSTR-3B FILED', 'TOTAL RENT (Rs)', 'TOTAL TAXABLE AMOUNT (Rs)', 'TOTAL TAX AMOUNT (Rs)']);
+            sheetExports.forEach(exp => {
+              const s = exp.stats || {};
+              grandRent += s.totalRent || 0;
+              grandTaxable += s.totalTaxable || 0;
+              grandTax += s.totalTax || 0;
+              summaryRows.push([exp.period, s.count || 0, `${s.g1Filed || 0} / ${s.count || 0}`, `${s.g3bFiled || 0} / ${s.count || 0}`, s.totalRent || 0, s.totalTaxable || 0, s.totalTax || 0]);
+            });
+            summaryRows.push(['GRAND TOTAL', '', '', '', Math.round(grandRent * 100) / 100, Math.round(grandTaxable * 100) / 100, Math.round(grandTax * 100) / 100]);
+          } else if (currentScheme === 'qrmp') {
+            summaryRows.push(['QUARTER', 'TOTAL COMPANIES', 'M1 FILED', 'M2 FILED', 'M3 FILED', 'GSTR-3B FILED', 'TOTAL RENT (Rs)', 'TOTAL TAXABLE AMOUNT (Rs)', 'TOTAL TAX AMOUNT (Rs)']);
+            sheetExports.forEach(exp => {
+              const s = exp.stats || {};
+              grandRent += s.totalRent || 0;
+              grandTaxable += s.totalTaxable || 0;
+              grandTax += s.totalTax || 0;
+              summaryRows.push([exp.period, s.count || 0, `${s.m1F || 0}/${s.count || 0}`, `${s.m2F || 0}/${s.count || 0}`, `${s.m3F || 0}/${s.count || 0}`, `${s.g3bF || 0}/${s.count || 0}`, s.totalRent || 0, s.totalTaxable || 0, s.totalTax || 0]);
+            });
+            summaryRows.push(['GRAND TOTAL', '', '', '', '', '', Math.round(grandRent * 100) / 100, Math.round(grandTaxable * 100) / 100, Math.round(grandTax * 100) / 100]);
+          } else if (currentScheme === 'composition') {
+            summaryRows.push(['QUARTER', 'TOTAL DEALERS', 'CMP-08 FILED', 'GSTR-4 FILED', 'TOTAL RENT (Rs)', 'TOTAL TAXABLE TURNOVER (Rs)', 'TOTAL TAX AMOUNT (Rs)']);
+            sheetExports.forEach(exp => {
+              const s = exp.stats || {};
+              grandRent += s.totalRent || 0;
+              grandTaxable += s.totalTaxable || 0;
+              grandTax += s.totalTax || 0;
+              summaryRows.push([exp.period, s.count || 0, `${s.cmpF || 0}/${s.count || 0}`, `${s.g4F || 0}/${s.count || 0}`, s.totalRent || 0, s.totalTaxable || 0, s.totalTax || 0]);
+            });
+            summaryRows.push(['GRAND TOTAL', '', '', '', Math.round(grandRent * 100) / 100, Math.round(grandTaxable * 100) / 100, Math.round(grandTax * 100) / 100]);
+          }
+
+          const sumWs = window.XLSX.utils.aoa_to_sheet(summaryRows);
+          sumWs['!cols'] = computeColWidths(summaryRows);
+          window.XLSX.utils.book_append_sheet(wb, sumWs, 'Summary');
+
+          // Append one sheet per period
+          sheetExports.forEach(exp => {
+            const ws = window.XLSX.utils.aoa_to_sheet(exp.rows);
+            ws['!cols'] = computeColWidths(exp.rows);
+            window.XLSX.utils.book_append_sheet(wb, ws, exp.sheetName);
+          });
+
+          const schemeTag = currentScheme === 'monthly' ? 'Monthly' : (currentScheme === 'qrmp' ? 'QRMP' : 'Composition');
+          const filename = `ALL_${schemeTag}_GST_Returns_${new Date().toISOString().slice(0, 10)}.xlsx`;
+          window.XLSX.writeFile(wb, filename);
+          showToast(`✓ Exported all ${sheetExports.length} ${schemeTag} sheets to Excel!`);
+          if (modal) modal.style.display = 'none';
+        } catch (err) {
+          showToast('Export failed: ' + (err.message || err));
+        } finally {
+          btnConfirmExportExcel.disabled = false;
+          btnConfirmExportExcel.innerHTML = prevHtml;
+        }
+      });
+    }
+
+    document.getElementById('btnExportExcel').addEventListener('click', () => {
+      if (currentScheme === 'master') {
+        const exp = buildLiveExportData('master');
+        if (!exp || !exp.rows || exp.rows.length <= 1) {
+          showToast('No master records available to export.');
+          return;
+        }
+        writeSingleExcelWorkbook(exp);
+        return;
+      }
+      openExportExcelModal();
     });
 
     document.getElementById('btnExportCsv').addEventListener('click', () => {

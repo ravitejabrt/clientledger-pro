@@ -1095,6 +1095,45 @@
       </div>
     </div>
 
+    <!-- Modal: Export to Excel (Single Period vs All Periods) -->
+    <div id="modalExportExcel" class="modal-backdrop" style="display: none;">
+      <div class="modal" style="max-width: 460px;">
+        <div class="modal-header">
+          <h3 id="modalExportExcelTitle">Export to Excel (.xlsx)</h3>
+          <button type="button" class="modal-close" data-close="modalExportExcel">&times;</button>
+        </div>
+        <div class="modal-body" style="display: flex; flex-direction: column; gap: 14px;">
+          <p id="modalExportExcelSubtitle" style="font-size: 0.85rem; color: #475569; margin: 0;">
+            Choose whether to export a specific return period or all available periods into one Excel workbook.
+          </p>
+
+          <label style="display: flex; align-items: flex-start; gap: 10px; padding: 12px; border: 1.5px solid #cbd5e1; border-radius: 8px; cursor: pointer; background: #f8fafc;">
+            <input type="radio" name="exportExcelScope" id="exportScopeSingle" value="single" checked style="margin-top: 3px;">
+            <div style="flex: 1;">
+              <div style="font-weight: 600; font-size: 0.88rem; color: #0f172a;" id="exportSingleLabel">Single Month</div>
+              <div style="font-size: 0.78rem; color: #64748b; margin-top: 2px;">Export live data for the selected period only.</div>
+              <select id="exportExcelPeriodSelect" class="form-control" style="margin-top: 8px; width: 100%;"></select>
+            </div>
+          </label>
+
+          <label style="display: flex; align-items: flex-start; gap: 10px; padding: 12px; border: 1.5px solid #cbd5e1; border-radius: 8px; cursor: pointer; background: #f8fafc;">
+            <input type="radio" name="exportExcelScope" id="exportScopeAll" value="all" style="margin-top: 3px;">
+            <div style="flex: 1;">
+              <div style="font-weight: 600; font-size: 0.88rem; color: #0f172a;" id="exportAllLabel">All Months (One Workbook)</div>
+              <div style="font-size: 0.78rem; color: #64748b; margin-top: 2px;" id="exportAllDesc">Exports a Summary sheet plus a separate sheet for every available month.</div>
+            </div>
+          </label>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline" data-close="modalExportExcel">Cancel</button>
+          <button type="button" class="btn btn-excel" id="btnConfirmExportExcel">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="16" y2="17"/></svg>
+            Download Excel (.xlsx)
+          </button>
+        </div>
+      </div>
+    </div>
+
     <!-- Toast Notification Container -->
     <div id="toast" class="toast" style="display: none;"></div>
   </div>
